@@ -1,0 +1,427 @@
+/**
+ * DOM overlay screens (GDD §9). The overlay root is sized in logical pixels and scaled with a
+ * CSS transform to sit exactly over the canvas, so every child is laid out in lp. All text is
+ * bitmap text rendered to small canvases (pixelated). The root ignores pointer events: only
+ * buttons take them, so taps anywhere else reach the game canvas.
+ */
+import type { Assets, Frame } from '../assets/loader';
+import type { BitmapFont } from '../render/font';
+import type { Layout } from '../render/stage';
+import { pt } from '../strings';
+import { iconCanvas, type IconName } from './icons';
+
+export interface TitleData {
+  name: string;
+  charBest: number;
+  overallBest: number;
+  assist: boolean;
+  muted: boolean;
+}
+
+export interface GameOverData {
+  score: number;
+  best: number;
+  charBest: number;
+  newOverall: boolean;
+  newChar: boolean;
+  assist: boolean;
+  /** The character's Game Over pose and its size in lp. */
+  dazed: { frame: Frame; wLp: number; hLp: number };
+}
+
+export interface SettingsData {
+  music: boolean;
+  sfx: boolean;
+  haptics: boolean;
+  showHaptics: boolean;
+  reducedMotion: boolean;
+  assist: boolean;
+  hazardOutline: boolean;
+}
+
+export type SettingKey = 'music' | 'sfx' | 'haptics' | 'reducedMotion' | 'assist' | 'hazardOutline';
+
+export interface UiHandlers {
+  play(): void;
+  prev(): void;
+  next(): void;
+  openSettings(): void;
+  closeSettings(): void;
+  toggleMute(): void;
+  toggleSetting(k: SettingKey): void;
+  restart(): void;
+  home(): void;
+  resume(): void;
+  uiTap(): void;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  parent?.appendChild(e);
+  return e;
+}
+
+function canvasFromFrame(f: Frame): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = f.w;
+  c.height = f.h;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(f.sheet.image, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+  return c;
+}
+
+function sized(c: HTMLCanvasElement, scale: number): HTMLCanvasElement {
+  c.style.width = `${c.width * scale}px`;
+  c.style.height = `${c.height * scale}px`;
+  c.classList.add('px');
+  return c;
+}
+
+/** Greedy word wrap to at most `maxChars` per line. */
+export function wrap(text: string, maxChars: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if ([...next].length > maxChars && line) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+export class Ui {
+  readonly root: HTMLDivElement;
+  private layout!: Layout;
+  private title: HTMLDivElement;
+  private settings: HTMLDivElement;
+  private gameOver: HTMLDivElement;
+  private paused: HTMLDivElement;
+  private rotate: HTMLDivElement;
+  private tap: HTMLDivElement;
+  private debug: HTMLDivElement;
+  private logo!: HTMLElement;
+
+  constructor(
+    host: HTMLElement,
+    private assets: Assets,
+    private font: BitmapFont,
+    private h: UiHandlers,
+  ) {
+    this.root = el('div', 'ui', host);
+    this.title = el('div', 'screen', this.root);
+    this.settings = el('div', 'screen modal', this.root);
+    this.gameOver = el('div', 'screen', this.root);
+    this.paused = el('div', 'screen dim', this.root);
+    this.rotate = el('div', 'rotate', host);
+    this.tap = el('div', 'tapicon', this.root);
+    this.debug = el('div', 'debug', host);
+    for (const s of [this.title, this.settings, this.gameOver, this.paused]) s.hidden = true;
+    this.rotate.hidden = true;
+    this.tap.hidden = true;
+    this.debug.hidden = true;
+    this.tap.appendChild(sized(iconCanvas('finger'), 2));
+    this.buildRotate();
+  }
+
+  // -------------------------------------------------------------------------
+  // Building blocks
+  // -------------------------------------------------------------------------
+
+  /** Bitmap text block (wrapped lines), scale ≥ 2 for readability (GDD §12). */
+  text(s: string, scale = 2, o: { gold?: boolean; outline?: boolean; color?: 'white' | 'black'; maxChars?: number } = {}): HTMLDivElement {
+    const box = el('div', 'text');
+    const maxChars = o.maxChars ?? Math.floor((this.layout?.viewW ?? 216) / (8 * scale)) - 1;
+    for (const line of wrap(s, maxChars)) {
+      box.appendChild(sized(this.font.canvas(line, { outline: o.outline ?? true, gold: o.gold, color: o.color }), scale));
+    }
+    return box;
+  }
+
+  private button(icon: HTMLCanvasElement, scale: number, label: string, onClick: () => void, parent: HTMLElement): HTMLButtonElement {
+    const b = el('button', 'btn', parent);
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.appendChild(sized(icon, scale));
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.h.uiTap();
+      onClick();
+    });
+    return b;
+  }
+
+  private packButton(name: string, scale: number, label: string, onClick: () => void, parent: HTMLElement): HTMLButtonElement {
+    return this.button(canvasFromFrame(this.assets.frames(`menu.buttons.${name}`)[0]), scale, label, onClick, parent);
+  }
+
+  private at(e: HTMLElement, x: number | 'center', y: number, anchor: 'top' | 'bottom' = 'top'): HTMLElement {
+    e.style.position = 'absolute';
+    if (x === 'center') {
+      e.style.left = '50%';
+      e.style.transform = 'translateX(-50%)';
+    } else e.style.left = `${x}px`;
+    if (anchor === 'top') e.style.top = `${y + this.layout.topExtra}px`;
+    else e.style.bottom = `${y}px`;
+    return e;
+  }
+
+  setLayout(l: Layout): void {
+    this.layout = l;
+    Object.assign(this.root.style, {
+      left: `${l.left}px`,
+      top: `${l.top}px`,
+      width: `${l.viewW}px`,
+      height: `${l.viewH}px`,
+      transform: `scale(${l.cssPerLp})`,
+    });
+    this.root.style.setProperty('--hit', `${44 / l.cssPerLp}px`);
+    this.root.style.setProperty('--safe-top', `calc(env(safe-area-inset-top, 0px) / ${l.cssPerLp})`);
+    this.root.style.setProperty('--safe-bottom', `calc(env(safe-area-inset-bottom, 0px) / ${l.cssPerLp})`);
+  }
+
+  /** Safe-area top inset in lp (for the WebGL HUD). */
+  safeTopLp(): number {
+    if (!this.safeProbe) {
+      this.safeProbe = el('div', 'safe-probe', document.body);
+    }
+    const px = parseFloat(getComputedStyle(this.safeProbe).paddingTop) || 0;
+    // The canvas may already sit below the notch (letterboxing): only the overlap matters.
+    return Math.max(0, px - (this.layout?.top ?? 0)) / (this.layout?.cssPerLp || 1);
+  }
+
+  private safeProbe: HTMLDivElement | null = null;
+
+  // -------------------------------------------------------------------------
+  // Title
+  // -------------------------------------------------------------------------
+
+  showTitle(d: TitleData): void {
+    const t = this.title;
+    t.replaceChildren();
+    t.hidden = false;
+    this.logo = this.at(this.text(pt.title, 3, { maxChars: 20 }), 'center', 36);
+    this.logo.classList.add('logo');
+    t.appendChild(this.logo);
+
+    // Character area: tapping the character = Play.
+    const charHit = el('button', 'btn ghost', t);
+    charHit.setAttribute('aria-label', pt.a11y.play);
+    Object.assign(charHit.style, { width: '100px', height: '108px' });
+    this.at(charHit, 'center', 78);
+    charHit.addEventListener('pointerdown', (e) => e.stopPropagation());
+    charHit.addEventListener('click', () => {
+      this.h.uiTap();
+      this.h.play();
+    });
+
+    const prev = this.packButton('previous', 2, pt.a11y.previous, this.h.prev, t);
+    this.at(prev, 4, 128);
+    const next = this.packButton('next', 2, pt.a11y.next, this.h.next, t);
+    next.style.position = 'absolute';
+    next.style.right = '4px';
+    next.style.top = `${128 + this.layout.topExtra}px`;
+
+    t.appendChild(this.at(this.text(d.name, 2), 'center', 222));
+    if (d.charBest > 0 && !d.assist) t.appendChild(this.at(this.text(`${pt.best} ${d.charBest}`, 2), 'center', 242));
+
+    const best = d.overallBest; // the assist best when assist mode is on
+    if (best > 0) {
+      const row = el('div', 'row');
+      if (d.assist) row.appendChild(sized(iconCanvas('turtle'), 2));
+      row.appendChild(this.text(`${d.assist ? pt.assistBest : pt.best} ${best}`, 2, { maxChars: 20 }));
+      t.appendChild(this.at(row, 'center', 262));
+    }
+
+    const play = this.packButton('play', 3, pt.a11y.play, this.h.play, t);
+    this.at(play, 'center', 284);
+
+    const settings = this.packButton('settings', 2, pt.a11y.settings, this.h.openSettings, t);
+    settings.style.position = 'absolute';
+    settings.style.left = '6px';
+    settings.style.bottom = 'calc(6px + var(--safe-bottom))';
+    const vol = this.packButton('volume', 2, pt.a11y.sound, this.h.toggleMute, t);
+    vol.style.position = 'absolute';
+    vol.style.right = '6px';
+    vol.style.bottom = 'calc(6px + var(--safe-bottom))';
+    vol.setAttribute('aria-pressed', String(!d.muted));
+    if (d.muted) {
+      const x = sized(iconCanvas('cross'), 2);
+      x.classList.add('cross');
+      vol.appendChild(x);
+    }
+  }
+
+  /** Logo bob (2 lp), driven by the game loop. */
+  bobLogo(offset: number): void {
+    if (this.logo) this.logo.style.marginTop = `${offset}px`;
+  }
+
+  hideTitle(): void {
+    this.title.hidden = true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Settings
+  // -------------------------------------------------------------------------
+
+  showSettings(d: SettingsData): void {
+    const s = this.settings;
+    s.replaceChildren();
+    s.hidden = false;
+    const panel = el('div', 'panel settings', s);
+    const top = Math.max(4, this.layout.topExtra - 24);
+    panel.style.top = `calc(${top}px + var(--safe-top))`;
+    panel.style.maxHeight = `calc(${this.layout.viewH - top - 4}px - var(--safe-top))`;
+    const closeRow = el('div', 'close-row', panel);
+    this.packButton('close', 2, pt.a11y.close, this.h.closeSettings, closeRow);
+    const head = el('div', 'panel-head', panel);
+    head.appendChild(this.text(pt.settings, 2, { maxChars: 13 }));
+
+    const rows: [SettingKey, string, boolean][] = [
+      ['music', pt.music, d.music],
+      ['sfx', pt.sfx, d.sfx],
+      ...(d.showHaptics ? [['haptics', pt.haptics, d.haptics] as [SettingKey, string, boolean]] : []),
+      ['reducedMotion', pt.reducedMotion, d.reducedMotion],
+      ['assist', pt.assist, d.assist],
+      ['hazardOutline', pt.hazardOutline, d.hazardOutline],
+    ];
+    // Panel inner width minus padding, checkbox and gap, in 2× glyphs.
+    const panelW = Math.min(this.layout.viewW - 8, 228);
+    const maxChars = Math.floor((panelW - 52) / 16);
+    for (const [key, label, on] of rows) {
+      const b = el('button', 'setting', panel);
+      b.type = 'button';
+      b.setAttribute('role', 'switch');
+      b.setAttribute('aria-checked', String(on));
+      b.setAttribute('aria-label', label);
+      b.appendChild(sized(iconCanvas(on ? 'checkOn' : 'checkOff'), 2));
+      const lbl = this.text(label, 2, { maxChars });
+      if (key === 'assist') {
+        const row = el('div', 'row');
+        row.appendChild(lbl);
+        row.appendChild(sized(iconCanvas('turtle'), 1));
+        b.appendChild(row);
+      } else b.appendChild(lbl);
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.h.uiTap();
+        this.h.toggleSetting(key);
+      });
+    }
+    const credits = el('div', 'credits', panel);
+    for (const line of wrap(pt.credits, 22)) credits.appendChild(sized(this.font.canvas(line, { outline: true }), 1));
+  }
+
+  hideSettings(): void {
+    this.settings.hidden = true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Game Over
+  // -------------------------------------------------------------------------
+
+  showGameOver(d: GameOverData): void {
+    const g = this.gameOver;
+    g.replaceChildren();
+    g.hidden = false;
+    const panel = el('div', 'panel gameover', g);
+    panel.style.bottom = `calc(${Math.max(8, this.layout.viewH - this.layout.topExtra - 352 + 8)}px + var(--safe-bottom))`;
+    panel.appendChild(this.text(pt.gameOver, 2));
+    panel.appendChild(this.text(pt.score, 2, { color: 'white' }));
+    panel.appendChild(this.text(String(d.score), 3, { gold: d.newOverall || d.newChar }));
+
+    const bestRow = el('div', 'row', panel);
+    if (d.assist) bestRow.appendChild(sized(iconCanvas('turtle'), 2));
+    bestRow.appendChild(this.text(`${d.assist ? pt.assistBest : pt.best} ${d.best}`, 2, { maxChars: 11 }));
+    if (d.newOverall) {
+      const tag = el('div', 'tag', bestRow);
+      tag.appendChild(this.text(pt.newBest, 1, { outline: false, color: 'black' }));
+    }
+
+    const charRow = el('div', 'row char', panel);
+    const pose = canvasFromFrame(d.dazed.frame);
+    pose.classList.add('px');
+    pose.style.width = `${d.dazed.wLp}px`;
+    pose.style.height = `${d.dazed.hLp}px`;
+    charRow.appendChild(pose);
+    if (!d.assist) charRow.appendChild(this.text(`${pt.best} ${d.charBest}`, 2, { maxChars: 8 }));
+
+    if (d.newOverall || d.newChar) {
+      panel.appendChild(this.text(d.newOverall ? pt.newOverallBest : pt.newCharBest, 2, { gold: true, maxChars: 12 }));
+    }
+
+    const btns = el('div', 'row buttons', panel);
+    this.packButton('back', 3, pt.a11y.home, this.h.home, btns);
+    this.packButton('restart', 3, pt.a11y.restart, this.h.restart, btns);
+    requestAnimationFrame(() => panel.classList.add('in'));
+  }
+
+  hideGameOver(): void {
+    this.gameOver.hidden = true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Pause, rotate, tap icon, debug
+  // -------------------------------------------------------------------------
+
+  showPaused(countdown: number | null): void {
+    const p = this.paused;
+    p.replaceChildren();
+    p.hidden = false;
+    if (countdown === null) {
+      const play = this.packButton('play', 4, pt.a11y.resume, this.h.resume, p);
+      this.at(play, 'center', 150);
+      p.appendChild(this.at(this.text(pt.paused, 2), 'center', 120));
+    } else {
+      p.appendChild(this.at(this.text(String(countdown), 4), 'center', 140));
+    }
+  }
+
+  hidePaused(): void {
+    this.paused.hidden = true;
+  }
+
+  private buildRotate(): void {
+    this.rotate.appendChild(sized(iconCanvas('rotate'), 6));
+    const label = document.createElement('div');
+    this.rotate.appendChild(label);
+    this.rotateLabel = label;
+  }
+
+  private rotateLabel!: HTMLElement;
+
+  showRotate(on: boolean): void {
+    if (on && !this.rotateLabel.firstChild) {
+      this.rotateLabel.appendChild(sized(this.font.canvas(pt.rotate, { outline: true }), 3));
+    }
+    this.rotate.hidden = !on;
+  }
+
+  /** The pulsing finger icon under the character on the Ready screen (playfield coords). */
+  showTap(on: boolean, x = 0, y = 0, scale = 1, alpha = 1): void {
+    this.tap.hidden = !on;
+    if (!on) return;
+    Object.assign(this.tap.style, {
+      left: `${x}px`,
+      top: `${y + this.layout.topExtra}px`,
+      transform: `translate(-50%, 0) scale(${scale})`,
+      opacity: String(alpha),
+    });
+  }
+
+  setDebug(text: string | null): void {
+    this.debug.hidden = text === null;
+    if (text !== null) this.debug.textContent = text;
+  }
+}
+
+export function makeIcon(name: IconName, scale: number): HTMLCanvasElement {
+  return sized(iconCanvas(name), scale);
+}

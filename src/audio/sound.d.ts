@@ -1,0 +1,18 @@
+export const SFX_NAMES: readonly ['hop', 'point', 'milestone', 'crash', 'fall', 'appear', 'ui_tap', 'new_best'];
+export type SfxName = (typeof SFX_NAMES)[number];
+
+export interface Sound {
+  readonly context: BaseAudioContext | null;
+  readonly musicPlaying: boolean;
+  unlock(): void;
+  play(name: SfxName, opts?: { streak?: number }, when?: number): void;
+  startMusic(): void;
+  stopMusic(fadeSeconds?: number): void;
+  duck(level: number, seconds?: number): void;
+  setMusicEnabled(on: boolean): void;
+  setSfxEnabled(on: boolean): void;
+  suspend(): Promise<void> | undefined;
+  resume(): Promise<void> | undefined;
+}
+
+export function createSound(options?: { context?: BaseAudioContext }): Sound;

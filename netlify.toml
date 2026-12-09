@@ -1,0 +1,17 @@
+# Netlify site: ehpomba-jamamigames (GDD header). Static build, no functions.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/assets.json"
+  [headers.values]
+    Cache-Control = "no-cache"

@@ -1,0 +1,523 @@
+/**
+ * World views: read WorldState (previous and current tick), interpolate, round to whole lp and
+ * draw through Draw2D. Nothing here changes the sim.
+ */
+import type { AnimRef, Assets, CharacterAnims, CharacterDef, Frame, PillarSkinDef, TileRow } from '../assets/loader';
+import {
+  FLAP_IMPULSE, GRAVITY, GROUND_Y, HITBOX_H, PILLAR_WIDTH, PLAYER_X, ROT_DOWN, ROT_LERP, ROT_UP, SAW_VISUAL,
+  TERMINAL_VY,
+} from '../config';
+import { slideOffset } from '../sim/course';
+import { sawCentre, type WorldState } from '../sim/world';
+import type { BitmapFont } from './font';
+import type { Draw2D } from './sprites';
+
+export const L = {
+  sky: 0,
+  clouds: 1,
+  outline: 2,
+  saw: 3,
+  pillar: 4,
+  chain: 5,
+  particle: 6,
+  player: 7,
+  groundOutline: 8,
+  ground: 9,
+  fx: 10,
+  hud: 11,
+  overlay: 13,
+} as const;
+
+const DEG = Math.PI / 180;
+/** The characters' feet are this far below the hitbox centre (lp, at zoom 1). */
+export const FEET_DY = HITBOX_H / 2 + 2;
+/** The middle of the ~53 lp body, relative to the hitbox centre (for effects such as Appearing). */
+export const BODY_DY = FEET_DY - 27;
+/** Render-only gravity for the death fall (lp/s²) and the pop height before it (lp). */
+const DEATH_GRAVITY = GRAVITY * 3600;
+const DEATH_POP = 32;
+
+export interface ViewCtx {
+  viewW: number;
+  viewH: number;
+  topExtra: number;
+  reducedMotion: boolean;
+  hazardOutline: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Sky (z 0) and the ground (z 7)
+// ---------------------------------------------------------------------------
+
+export class BackgroundView {
+  private sky: Frame;
+  private groundTop: Frame;
+  private groundFill: Frame;
+  private t = 0;
+
+  constructor(assets: Assets) {
+    this.sky = assets.frames(assets.roles.backgroundTiles[0])[0];
+    const g = assets.roles.groundTiles;
+    this.groundTop = assets.tile(assets.roles.obstacleTileset, g.top[0], g.top[1]);
+    this.groundFill = assets.tile(assets.roles.obstacleTileset, g.fill[0], g.fill[1]);
+  }
+
+  /** dtMs drives the sky drift; scroll is the world scroll in lp. */
+  draw(d: Draw2D, v: ViewCtx, dtMs: number, scroll: number): void {
+    this.t += dtMs / 1000;
+    // Sky tile drifts diagonally at 8 lp/s (4 with reduced motion), like the pack does.
+    const drift = Math.floor(this.t * (v.reducedMotion ? 4 : 8)) % 64;
+    const top = -v.topExtra;
+    for (let y = top - 64 + drift; y < top + v.viewH; y += 64) {
+      for (let x = -64 + drift; x < v.viewW; x += 64) d.spriteTL(L.sky, this.sky, x, y);
+    }
+    // Ground: grass row + dirt fill to the bottom of the view.
+    const off = -(Math.round(scroll) % 16);
+    if (v.hazardOutline) {
+      d.rect(L.groundOutline, 0, GROUND_Y - 2, v.viewW, 1, 0x000000);
+      d.rect(L.groundOutline, 0, GROUND_Y - 1, v.viewW, 1, 0xffffff);
+    }
+    const bottom = v.viewH - v.topExtra;
+    for (let x = off; x < v.viewW; x += 16) {
+      d.spriteTL(L.ground, this.groundTop, x, GROUND_Y);
+      for (let y = GROUND_Y + 16; y < bottom; y += 16) d.spriteTL(L.ground, this.groundFill, x, y);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pillars, saws and chains (z 4)
+// ---------------------------------------------------------------------------
+
+interface SkinTiles {
+  bottomCap: Frame[];
+  bottomBody: Frame[][];
+  topCap: Frame[];
+  topBody: Frame[][];
+  flipTopCap: boolean;
+}
+
+export class CourseView {
+  private skins: Record<string, SkinTiles> = {};
+  private saw: Frame[];
+  private chain: Frame;
+  private t = 0;
+
+  constructor(assets: Assets) {
+    const ts = assets.roles.obstacleTileset;
+    const row = (r: TileRow) => r.map(([c, rr]) => assets.tile(ts, c, rr));
+    for (const [name, s] of Object.entries(assets.roles.pillarSkins) as [string, PillarSkinDef][]) {
+      this.skins[name] = {
+        bottomCap: row(s.bottomCap),
+        bottomBody: s.bottomBody.map(row),
+        topCap: row(s.topCap),
+        topBody: s.topBody.map(row),
+        flipTopCap: s.flipTopCap,
+      };
+    }
+    this.saw = assets.frames('traps.saw.on');
+    this.chain = assets.frames('traps.platforms.chain')[0];
+  }
+
+  draw(d: Draw2D, v: ViewCtx, s: WorldState, alpha: number, dtMs: number, frozen: boolean): void {
+    if (!frozen) this.t += dtMs;
+    const scroll = s.prevScroll + (s.scroll - s.prevScroll) * alpha;
+    const viewTop = -v.topExtra;
+    const sawFrame = this.saw[Math.floor(this.t / 50) % this.saw.length];
+    for (const p of s.pairs) {
+      if (!p.active) continue;
+      const x = Math.round(p.x - scroll);
+      if (x > v.viewW || x + PILLAR_WIDTH < 0) continue;
+      const dy = Math.round(slideOffset(p, s.tick));
+      const top = Math.round(p.gapTop) + dy; // bottom edge of the top pillar
+      const bot = Math.round(p.gapBottom) + dy; // top edge of the bottom pillar
+      const skin = this.skins[p.skin] ?? this.skins.grass;
+
+      if (v.hazardOutline) {
+        d.rect(L.outline, x - 2, viewTop, PILLAR_WIDTH + 4, top - viewTop + 2, 0x000000);
+        d.rect(L.outline, x - 1, viewTop, PILLAR_WIDTH + 2, top - viewTop + 1, 0xffffff);
+        d.rect(L.outline, x - 2, bot - 2, PILLAR_WIDTH + 4, GROUND_Y - bot + 2, 0x000000);
+        d.rect(L.outline, x - 1, bot - 1, PILLAR_WIDTH + 2, GROUND_Y - bot + 1, 0xffffff);
+      }
+
+      // Top pillar: cap at its bottom end, body repeating upward to the view top.
+      for (let k = 0; k < 2; k++) d.spriteTL(L.pillar, skin.topCap[k], x + k * 16, top - 16, { flipY: skin.flipTopCap });
+      let n = 0;
+      for (let y = top - 32; y > viewTop - 16; y -= 16, n++) {
+        const r = skin.topBody[n % skin.topBody.length];
+        for (let k = 0; k < 2; k++) d.spriteTL(L.pillar, r[k], x + k * 16, y);
+      }
+      // Bottom pillar: cap on top, body down to the ground (the ground covers the rest).
+      for (let k = 0; k < 2; k++) d.spriteTL(L.pillar, skin.bottomCap[k], x + k * 16, bot);
+      n = 0;
+      for (let y = bot + 16; y < GROUND_Y; y += 16, n++) {
+        const r = skin.bottomBody[n % skin.bottomBody.length];
+        for (let k = 0; k < 2; k++) d.spriteTL(L.pillar, r[k], x + k * 16, y);
+      }
+
+      // Saw half-embedded in one lip (drawn behind the pillar).
+      if (p.sawSide !== 0) {
+        const cx = x + PILLAR_WIDTH / 2;
+        const cy = Math.round(sawCentre(p, dy));
+        if (v.hazardOutline) {
+          d.sprite(L.outline, sawFrame, cx, cy, { w: SAW_VISUAL + 4, h: SAW_VISUAL + 4, r: 0, g: 0, b: 0 });
+          d.sprite(L.outline, sawFrame, cx, cy, { w: SAW_VISUAL + 2, h: SAW_VISUAL + 2, flash: 1 });
+        }
+        d.sprite(L.saw, sawFrame, cx, cy);
+      }
+      // Sliding pairs: chains down the top pillar's face as a "this moves" tell.
+      if (p.kind === 'sliding') {
+        for (const cx of [x + 4, x + PILLAR_WIDTH - 12]) {
+          for (let y = top - 24; y > viewTop - 8; y -= 8) d.spriteTL(L.chain, this.chain, cx, y);
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Player (z 6)
+// ---------------------------------------------------------------------------
+
+interface Anim {
+  frames: Frame[];
+  seq: number[];
+  fps: number;
+  /** lp per texel on each axis (1 for the 64 × 64 move frames). */
+  kx: number;
+  ky: number;
+}
+
+export interface CharacterArt {
+  def: CharacterDef;
+  idle: Anim;
+  doubleJump: Anim | null;
+  jump: Anim | null;
+  fall: Anim | null;
+  hit: Anim | null;
+  dazed: { frame: Frame; kx: number; ky: number };
+}
+
+export function loadCharacterArt(assets: Assets, def: CharacterDef): CharacterArt {
+  const set: CharacterAnims = def.anims;
+  const anim = (ref?: AnimRef): Anim | null => {
+    if (!ref || !assets.has(ref.key) || !assets.isLoaded(ref.key)) return null;
+    const e = assets.entry(ref.key);
+    const frames = assets.frames(ref.key);
+    return {
+      frames, seq: ref.frames ?? frames.map((_, i) => i), fps: ref.fps ?? assets.defaultFps,
+      kx: e.lpPerTexelX ?? 1, ky: e.lpPerTexelY ?? 1,
+    };
+  };
+  const idle = anim(set.idle)!;
+  const dz = set.dazed;
+  let dazed = { frame: idle.frames[0], kx: idle.kx, ky: idle.ky };
+  if (dz && assets.has(dz.key) && assets.isLoaded(dz.key)) {
+    const e = assets.entry(dz.key);
+    const f = assets.frames(dz.key)[dz.frame];
+    if (f) dazed = { frame: f, kx: e.lpPerTexelX ?? 1, ky: e.lpPerTexelY ?? 1 };
+  }
+  return {
+    def, idle, dazed,
+    doubleJump: anim(set.doubleJump), jump: anim(set.jump), fall: anim(set.fall), hit: anim(set.hit),
+  };
+}
+
+/** The character pass: its batch and the screen scale (device px per lp). */
+export interface CharPass {
+  draw: Draw2D;
+  scale: number;
+}
+
+/** Device px per texel on one axis (whole pixels keep the art crisp). */
+export function texelPx(k: number, scale: number, zoom: number): number {
+  return Math.max(1, Math.round(scale * zoom * k));
+}
+
+function frameAt(a: Anim, ms: number, loop: boolean): Frame {
+  let k = Math.floor((ms / 1000) * a.fps);
+  k = loop ? k % a.seq.length : Math.min(k, a.seq.length - 1);
+  return a.frames[a.seq[k]];
+}
+
+export type PlayerMode = 'idle' | 'fly' | 'dead';
+
+export class PlayerView {
+  art!: CharacterArt;
+  mode: PlayerMode = 'idle';
+  private t = 0; // ms in mode
+  private hopT = Infinity; // ms since last hop
+  private rot = 0; // degrees
+  private air: 'jump' | 'fall' = 'jump';
+  private deadT = 0;
+  private deadY = 0;
+  private deadVy = 0;
+  private deadRot = 0;
+  private flashMs = 0;
+  hidden = false;
+
+  setCharacter(art: CharacterArt): void {
+    this.art = art;
+  }
+
+  setMode(m: PlayerMode): void {
+    this.mode = m;
+    this.t = 0;
+    if (m !== 'fly') this.rot = 0;
+    this.hopT = Infinity;
+  }
+
+  hop(): void {
+    this.hopT = 0;
+  }
+
+  /** Starts the death sequence at the player's current y (render-only animation). */
+  die(y: number, reducedMotion: boolean): void {
+    this.mode = 'dead';
+    this.deadT = 0;
+    this.deadY = y;
+    this.deadVy = -Math.sqrt(2 * DEATH_GRAVITY * DEATH_POP); // pops up, then falls with gravity
+    this.deadRot = this.rot;
+    this.flashMs = reducedMotion ? 0 : 34; // 2 frames of pure white
+  }
+
+  update(dtMs: number, frozen: boolean): void {
+    this.t += dtMs;
+    this.hopT += dtMs;
+    if (this.flashMs > 0) this.flashMs -= dtMs;
+    if (this.mode === 'dead' && !frozen) {
+      this.deadT += dtMs;
+      const dt = dtMs / 1000;
+      this.deadVy += DEATH_GRAVITY * dt;
+      this.deadY += this.deadVy * dt;
+      this.deadRot += (90 - this.deadRot) * Math.min(1, dt * 6);
+    }
+  }
+
+  /** The lp y of the character while dead (for off-screen checks). */
+  get deathY(): number {
+    return this.deadY;
+  }
+
+  /**
+   * Draws the character into the full-resolution character pass. In 'fly' mode, y/vy come from
+   * the sim (interpolated); y is the hitbox centre. Frames are anchored bottom-centre on the feet
+   * line (FEET_DY below y, ×zoom) and snapped to whole device pixels.
+   */
+  draw(p: CharPass, x: number, y: number, vy: number, o: { zoom?: number; layer?: number; alpha?: number } = {}): void {
+    if (this.hidden) return;
+    const a = this.art;
+    const zoom = o.zoom ?? 1;
+    const layer = o.layer ?? L.player;
+    let anim: Anim = a.idle;
+    let f: Frame;
+    let rot = 0;
+    let sx = 1;
+    let sy = 1;
+    let cy = y;
+    if (this.mode === 'idle') {
+      f = frameAt(a.idle, this.t, true);
+    } else if (this.mode === 'fly') {
+      // Rotation from vy, smoothed (visual only).
+      const k = (vy - FLAP_IMPULSE) / (TERMINAL_VY - FLAP_IMPULSE);
+      const target = ROT_UP + (ROT_DOWN - ROT_UP) * Math.min(1, Math.max(0, k));
+      this.rot += (target - this.rot) * ROT_LERP;
+      rot = this.rot;
+      // Hop: doubleJump plays once, then jump (vy < −60 lp/s) or fall (vy > +60 lp/s).
+      if (vy < -1) this.air = 'jump';
+      else if (vy > 1) this.air = 'fall';
+      const dj = a.doubleJump;
+      const djLen = dj ? (dj.seq.length / dj.fps) * 1000 : 0;
+      if (dj && this.hopT < djLen) {
+        anim = dj;
+        f = frameAt(dj, this.hopT, false);
+      } else {
+        anim = (this.air === 'jump' ? a.jump : a.fall) ?? a.idle;
+        f = anim.frames[0];
+      }
+      // Squash and stretch: (0.8, 1.25) for 80 ms, then ease back over 120 ms.
+      if (this.hopT < 80) {
+        sx = 0.8;
+        sy = 1.25;
+      } else if (this.hopT < 200) {
+        const e = 1 - Math.pow(1 - (this.hopT - 80) / 120, 3);
+        sx = 0.8 + 0.2 * e;
+        sy = 1.25 - 0.25 * e;
+      }
+    } else {
+      const hit = a.hit;
+      if (hit) anim = hit;
+      f = hit ? frameAt(hit, this.deadT, false) : a.idle.frames[0];
+      if (!hit) {
+        // Procedural fallback: a small shake.
+        x += this.deadT < 200 ? (Math.floor(this.deadT / 33) % 2 ? 2 : -2) : 0;
+      }
+      rot = this.deadRot;
+      cy = this.deadY;
+    }
+    const s = p.scale;
+    const dx = texelPx(anim.kx, s, zoom);
+    const dy = texelPx(anim.ky, s, zoom);
+    const w = (f.w * dx) / s;
+    const h = (f.h * dy) / s;
+    // Frames keep one empty texel row under the feet.
+    const feet = cy + FEET_DY * zoom;
+    const left = Math.round((x - w / 2) * s) / s;
+    const top = Math.round((feet + dy / s - h) * s) / s;
+    p.draw.sprite(layer, f, left + w / 2, top + h / 2, {
+      w, h, sx, sy,
+      rot: Math.round(rot) * DEG,
+      flash: this.flashMs > 0 ? 1 : 0,
+      alpha: o.alpha,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Particles (z 5): dust puffs and confetti, pooled.
+// ---------------------------------------------------------------------------
+
+interface Particle {
+  active: boolean;
+  kind: 0 | 1; // 0 dust, 1 confetti
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  t: number;
+  life: number;
+  seed: number;
+  gravity: number;
+}
+
+export class Particles {
+  private pool: Particle[] = [];
+  private next = 0;
+  private dust: Frame;
+  private confetti: Frame[];
+
+  constructor(assets: Assets) {
+    this.dust = assets.frames('other.dustParticle')[0];
+    this.confetti = assets.frames('other.confetti');
+    for (let i = 0; i < 64; i++) {
+      this.pool.push({ active: false, kind: 0, x: 0, y: 0, vx: 0, vy: 0, t: 0, life: 1, seed: 0, gravity: 0 });
+    }
+  }
+
+  private take(): Particle {
+    for (let k = 0; k < this.pool.length; k++) {
+      const p = this.pool[(this.next + k) % this.pool.length];
+      if (!p.active) {
+        this.next = (this.next + k + 1) % this.pool.length;
+        return p;
+      }
+    }
+    // Full: reuse the oldest.
+    let oldest = this.pool[0];
+    for (const p of this.pool) if (p.t / p.life > oldest.t / oldest.life) oldest = p;
+    return oldest;
+  }
+
+  /** 3 dust puffs 6 lp below the character, drifting down-left (GDD §8.1). */
+  puff(x: number, y: number): void {
+    for (let k = 0; k < 3; k++) {
+      const p = this.take();
+      const speed = 20 + Math.random() * 20;
+      const ang = (100 + Math.random() * 50) * DEG; // down-left
+      Object.assign(p, {
+        active: true, kind: 0, x: x - 4 + k * 4, y: y + 6, vx: Math.cos(ang) * speed - 10, vy: Math.sin(ang) * speed,
+        t: 0, life: 300, seed: Math.random(), gravity: 0,
+      });
+    }
+  }
+
+  /** 12 confetti pieces for 600 ms; with reduced motion they sparkle in place. */
+  confettiBurst(x: number, y: number, reducedMotion: boolean): void {
+    for (let k = 0; k < 12; k++) {
+      const p = this.take();
+      const ang = (-160 + Math.random() * 140) * DEG;
+      const speed = reducedMotion ? 0 : 60 + Math.random() * 80;
+      Object.assign(p, {
+        active: true, kind: 1,
+        x: x + (reducedMotion ? (Math.random() - 0.5) * 60 : 0),
+        y: y + (reducedMotion ? (Math.random() - 0.5) * 30 : 0),
+        vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, t: 0, life: 600,
+        seed: Math.random(), gravity: reducedMotion ? 0 : 260,
+      });
+    }
+  }
+
+  clear(): void {
+    for (const p of this.pool) p.active = false;
+  }
+
+  update(dtMs: number): void {
+    const dt = dtMs / 1000;
+    for (const p of this.pool) {
+      if (!p.active) continue;
+      p.t += dtMs;
+      if (p.t >= p.life) {
+        p.active = false;
+        continue;
+      }
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+  }
+
+  draw(d: Draw2D): void {
+    for (const p of this.pool) {
+      if (!p.active) continue;
+      const k = p.t / p.life;
+      if (p.kind === 0) {
+        const s = 1 - 0.5 * k;
+        d.sprite(L.particle, this.dust, Math.round(p.x), Math.round(p.y), { scale: s, alpha: 1 - k });
+      } else {
+        const f = this.confetti[Math.floor(p.seed * 6 + p.t / 50) % this.confetti.length];
+        d.sprite(L.fx, f, Math.round(p.x), Math.round(p.y), { alpha: k > 0.7 ? (1 - k) / 0.3 : 1 });
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HUD: the score (z 8), the only element while playing.
+// ---------------------------------------------------------------------------
+
+export class Hud {
+  private popT = Infinity;
+  private goldT = Infinity;
+
+  constructor(private font: BitmapFont) {}
+
+  pop(): void {
+    this.popT = 0;
+  }
+
+  gold(): void {
+    this.goldT = 0;
+  }
+
+  update(dtMs: number): void {
+    this.popT += dtMs;
+    this.goldT += dtMs;
+  }
+
+  draw(d: Draw2D, v: ViewCtx, score: number, safeTopLp: number, reducedMotion: boolean): void {
+    const text = String(score);
+    const pop = !reducedMotion && this.popT < 150 ? 1.3 - 0.3 * (this.popT / 150) : 1;
+    const scale = 3 * pop;
+    const w = text.length * 8 * scale;
+    const x = Math.round(v.viewW / 2 - w / 2);
+    const yTop = -v.topExtra + Math.max(10, Math.ceil(safeTopLp) + 6);
+    const y = Math.round(yTop - (pop - 1) * 15);
+    this.font.drawOutlinedGL(d, L.hud, text, x, y, scale, this.goldT < 400);
+  }
+}
+
+export function fullscreenRect(d: Draw2D, v: ViewCtx, color: number, alpha: number): void {
+  d.rect(L.overlay, -8, -v.topExtra - 8, v.viewW + 16, v.viewH + 16, color, alpha);
+}
+
+export { PLAYER_X };

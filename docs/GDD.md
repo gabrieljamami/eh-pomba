@@ -1,0 +1,721 @@
+# É POMBA!: Game Design Document
+
+| | |
+|---|---|
+| Version | 0.3 (implemented: MVP + v1.0) |
+| Title | **É POMBA!** (written exactly like this: capital É, exclamation mark) |
+| Language | **Português (pt-BR) only.** Every player-facing string is pt-BR (§9.1). This document stays in English for the developer. |
+| Date | 2026-12-09 |
+| Platform | Mobile web (iOS Safari, Android Chrome), portrait. Desktop browsers also work. |
+| Engine | Three.js (orthographic 2D), TypeScript, Vite |
+| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel) |
+| Monetization | None |
+| Hosting | Netlify, site name `ehpomba-jamamigames` (→ `ehpomba-jamamigames.netlify.app`) |
+
+**Units used throughout:** `lp` = logical pixel (the game renders at a fixed logical resolution and is scaled up by an integer factor). `tick` = one fixed simulation step at 60 Hz (16.67 ms). Velocities are in lp/s and accelerations in lp/s². The code converts them to per-tick values (`v_tick = v / 60`, `a_tick = a / 3600`).
+
+---
+
+## 1. Overview
+
+### Elevator pitch
+Pick your favourite chibi hero (Bia, Biel or one of four pixel adventurers) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
+
+### Genre
+One-button endless side-scroller (tap-to-hop). It uses the mechanic of the genre Flappy Bird made famous, but none of its identity.
+
+### Target audience
+- **Primary:** friends and family of the creator (Bia and Biel are real people), playing on their phones in short bursts while waiting in a queue or a bus, and comparing scores in chat.
+- **Secondary:** casual mobile players aged 10+ who like quick retry arcade games.
+- No reading required to play. The UI works with icons and numbers only.
+
+### Design pillars
+1. **One tap, instant feel.** The tap changes the character's velocity on the very next tick. Nothing is ever between the player and the character: no menus mid-run, no loading, death to playing again in under 1.5 s.
+2. **Always fair.** Every gap can be reached. Every death is readable: the player can see what they hit and why. Difficulty plateaus, so a run can last forever.
+3. **It's *your* character.** The twist is who you play as. Characters are purely cosmetic, but each one has its own idle, hop and crash animations and its own personal best, so picking one feels personal.
+
+---
+
+## 2. Core loop
+
+### Moment to moment (1–2 s cycle)
+1. A pillar pair scrolls in from the right. Read the gap height.
+2. Tap rhythmically to hold altitude. Each tap is a double-jump puff, and the character falls between taps.
+3. Line up with the gap, pass through and get **+1** with a chime.
+4. The next pair is already visible. Repeat.
+
+### One run (0 s to forever)
+```
+Ready (character hovers) → first tap starts the run and hops
+→ empty sky for 2.5 s (learn the rhythm)
+→ easy pairs (score 0–4) → ramp (score 5–79) → plateau (score 80+, endless)
+→ hit a pillar, saw or the ground → crash (0.6 s) → Game Over panel → tap → Ready
+```
+There is no timer, no lives and no end. A run ends only on a collision.
+
+### What brings the player back
+- **Best score:** shown on Game Over with a "NOVO!" badge when beaten.
+- **Best per character:** "my Biel best is 34, but my Bia best is 41."
+- **Near misses:** a death within 1–2 points of the best feels like "almost".
+- **Instant retry:** the cost of another try is about 1 s.
+- **Milestone celebrations** at 10 / 25 / 50 / 100 (confetti burst) give short-term goals.
+- *(After v1.0)* Racing friends on the same seeded course (see §11.8).
+
+---
+
+## 3. The one input
+
+| Question | Answer |
+|---|---|
+| What does the input do? | **Hop:** sets `vy = FLAP_IMPULSE` (it replaces the current velocity, it does not add to it). Plays the double-jump animation and a dust puff, with a squash-stretch. |
+| Which inputs count? | Touch `pointerdown` anywhere on the game canvas; mouse `pointerdown` (left button); keyboard `Space`, `ArrowUp`, `W` (`keydown` only, `event.repeat` ignored). |
+| Does holding matter? | **No.** Only the press edge counts. Release and hold time are ignored. A held key does not auto-repeat. |
+| Multi-touch | Each new `pointerdown` is a press. At most **1 hop per tick**: several presses in the same tick merge into one. |
+| On Ready screen | The first press starts the run **and** hops on that same tick. |
+| On Game Over | Presses are ignored for **400 ms** after the panel appears (this prevents panic-tap restarts). After that, a press anywhere except the Home button restarts. |
+| While crashing (0.6 s) | Ignored. |
+
+### Input buffering
+- **Playing:** no buffer is needed. A hop is applied on the next sim tick (≤ 16.7 ms later), so the press is never lost or delayed.
+- **Ready → Playing:** a press that arrives during the 350 ms "Appearing" animation is **buffered** and fires as soon as the character is controllable, so fast restarters lose no input.
+- **Game Over:** no buffer. Presses during the 400 ms lockout are dropped, on purpose.
+
+### Responsiveness targets
+
+| Metric | Target | How |
+|---|---|---|
+| Press → `vy` changes | ≤ 1 tick (≤ 16.7 ms) | Input events are queued with a timestamp and consumed at the start of the next tick. |
+| Press → first visible frame of the hop | ≤ 33 ms (excluding display latency) | Render every rAF with interpolation, and swap the hop animation frame on the same tick. |
+| Press → hop SFX audible | ≤ 50 ms | Pre-decoded `AudioBuffer`, with the AudioContext unlocked on the first gesture. |
+| Frame pacing | 60 fps steady, no GC spikes > 4 ms | Object pools (§11.4). No per-frame allocations in the sim. |
+
+Implementation notes: listen on the canvas with `{ passive: false }` and call `preventDefault()` to stop scrolling, zoom and the 300 ms click delay. Set CSS `touch-action: none; user-select: none; -webkit-touch-callout: none`.
+
+---
+
+## 4. Physics and tuning
+
+Logical resolution: **216 × 384 lp** playfield (9:16). See §11.6 for scaling.
+Coordinates: origin top-left, +y is down. Ground top at **y = 352** (ground is 32 lp tall).
+
+### Tuning table
+
+| Constant | Start value | Units | Per tick (60 Hz) | Feel notes |
+|---|---|---|---|---|
+| `GRAVITY` | 1250 | lp/s² | 0.3472 lp/tick² | Higher feels heavier and snappier but needs more taps. Below 900 feels floaty and "moon-like". |
+| `FLAP_IMPULSE` | −380 | lp/s | −6.33 lp/tick | Hop apex = v²/2g = **57.8 lp** (≈ 1.1 character heights), time to apex 0.30 s. A rhythm of ~1.7 taps/s holds altitude. |
+| `TERMINAL_VY` | 480 | lp/s | 8.0 lp/tick | Caps the fall speed (reached 0.38 s after the apex). Lower makes recovery more forgiving. |
+| `CEILING_Y` | −32 | lp | — | The player's top is clamped here and `vy` is set to 0. No death. Top pillars extend upward forever, so this is never a shortcut. |
+| `SCROLL_SPEED` | 72 → 96 | lp/s | 1.2 → 1.6 lp/tick | It takes 3.0 s to cross the screen at the start. Faster means less reading time. This is the main difficulty lever. |
+| `GAP_HEIGHT` | 142 → 120 | lp | — | 100 → 78 lp of clearance over the 42 lp hitbox. A floor of 114 failed the fairness bot on about 1 seed in 5 (the wide hitbox stays inside a pillar longer). |
+| `PAIR_SPACING` | 144 → 128 | lp (leading edge to leading edge) | — | 2.0 s → 1.33 s between pairs. Less spacing gives less time to change altitude. |
+| `PILLAR_WIDTH` | 32 | lp (2 tiles) | — | Wider pillars are harder (longer time inside the gap). Fixed. |
+| `PILLAR_MIN_LEN` | 40 | lp | — | Minimum visible length of each pillar, so neither half disappears. |
+| `GAP_DELTA_MAX` | 48 → 100 | lp | — | Maximum change in gap centre between consecutive pairs. The fairness lever. |
+| `PLAYER_X` | 56 | lp | — | Fixed horizontal position (26 % of the width): you see 160 lp ahead. |
+| `PLAYER_START_Y` | 168 | lp | — | Hover height on the Ready screen. |
+| Sprite size | 64 × 64 | lp | — | Bia and Biel, one texel per art pixel; the body is about 53 lp tall (§10.3). Changed from 32 × 32 by the creator (2026-12-09): the characters read too small. |
+| `HITBOX` | 22 × 42 | lp | — | Covers the torso and head from the eyes down to 2 lp above the feet; the hair spikes, spread arms and feet don't collide. The feet sit 23 lp below the hitbox centre. Forgives grazes and makes deaths feel fair. |
+| Pillar hitbox inset | 2 | lp | — | Grass tufts and cap overhang are decorative and don't collide. |
+| Saw hitbox | circle r = 15 | lp | — | ≈ 12 % shrink from the 34 lp visible blade. |
+| `ROT_UP` / `ROT_DOWN` | −10° / +30° | degrees | — | Less tilt than a bird: a tall character tilted far leaves its hitbox. Sprite rotation maps linearly from `vy ∈ [−380, +480]`, smoothed with lerp 0.25/tick. Visual only, never affects the hitbox. |
+| `HOVER_AMP` / `HOVER_PERIOD` | 4 / 0.8 | lp / s | — | Idle bob on the Ready screen. |
+| `DEATH_FREEZE` | 80 | ms | ~5 ticks | Hit-stop on impact. |
+
+### Feel targets for playtesting
+- Holding a level altitude should take a calm 1.5–2 taps/s, not frantic mashing.
+- A single tap from rest should never be able to carry the hitbox from the bottom of a 142 lp gap into the top pillar (57.8 lp apex < 142 − 42 = 100 lp of clearance).
+- If testers say "too floaty", raise `GRAVITY` and `|FLAP_IMPULSE|` **together** while keeping the apex about 55–62 lp. Changing only one changes the apex height, which breaks gap tuning.
+
+---
+
+## 5. Obstacles and hazards
+
+Everything solid kills. There are no safe solid objects and no collectibles.
+
+### 5.1 Types
+
+| Type | Art (from `assets.json`) | Behaviour | Introduced | Release |
+|---|---|---|---|---|
+| **Earth Pillar pair** | `terrain.terrain` tiles. Grass-on-dirt by default; brick, stone and gold skins at higher scores (§10.2). Top pillar has its grass cap flipped to hang down. | Static top and bottom columns, 32 lp wide, with a gap between. | Score 0 | MVP |
+| **Sliding pair** | Same as above, plus chain tiles (`traps.platforms.chain`) on the top pillar as a visual "this moves" tell | The gap centre oscillates vertically with a triangle wave (amplitude A, period 2.4 s). Gap height stays constant. | Score 25 | v1.0 |
+| **Saw-lip pair** | Pillar pair + `traps.saw.on` (38 × 38, spinning at 20 fps) half-embedded in the lip of **one** pillar | The saw spins in place and juts 12 lp into the gap. **The gap is widened by 12 lp to compensate**, so the safe clearance is the same as a normal pair: it looks scarier but is equally fair. | Score 15 | v1.0 |
+| **Ground** | Terrain grass-dirt strip, 32 lp tall | Scrolls with the world. Touching it kills. | Always | MVP |
+
+There are no ceiling hazards. The top of the playfield is a soft clamp (§4).
+
+### 5.2 Spawning
+- The world uses a **seeded RNG** (§11.8). Each pair's parameters are a pure function `pairAt(seed, i)` of the run seed and the pair index `i` (0, 1, 2, …), so the course can be reproduced from the seed alone.
+- Pair `i`'s leading edge sits at world x = `FIRST_PAIR_X + Σ spacing(0..i−1)`, with `FIRST_PAIR_X = PLAYER_X + 180` (the first pair reaches the player 2.5 s after the first tap).
+- Difficulty values for pair `i` come from the curve in §6, evaluated at `i` (not at live score). Since score = pairs passed, it is the same in practice, and it stays deterministic for multiplayer.
+- A pair is activated from the pool when its x is ≤ `viewRight + 16` and returned to the pool when `x + PILLAR_WIDTH < −16`.
+- The gap centre is chosen uniformly in `[lo, hi]`, then constrained (see the fairness rules):
+  - `lo = PILLAR_MIN_LEN + gap/2`
+  - `hi = 352 − PILLAR_MIN_LEN − gap/2`
+  - With gap 112 this gives **[96, 256]**. With gap 84 it gives **[82, 270]**.
+- Special type roll (per pair, seeded): Sliding or Saw-lip with the chances in §6. **Never two special pairs in a row.**
+
+### 5.3 Fairness rules (every gap is always reachable)
+1. `gap ≥ 84 lp` (4.2 × the hitbox height), always.
+2. `|centre(i) − centre(i−1)| ≤ GAP_DELTA_MAX(i)`. Resample the centre up to 8 times, then clamp it.
+3. **Sliding pairs:** `|Δcentre| + amplitude ≤ GAP_DELTA_MAX`. The worst case of the slide counts against the budget. The slide never changes the gap height.
+4. **Saw-lip pairs:** the gap is widened by exactly the saw's intrusion (12 lp). The saw is on one lip only, and never on a sliding pair.
+5. **Reachability check (worst case):** at max difficulty the time between pairs is 1.33 s, and the time from the trailing edge of one pair to the leading edge of the next is (128 − 32)/96 = 1.0 s. The player can climb ≈ 190 lp/s with optimal tapping and fall freely at up to 480 lp/s, so a 100 lp change is reachable with > 35 % slack.
+6. **Automated proof (dev task):** a headless bot (search over hop/no-hop per tick, 30-tick lookahead) plays **10,000 random seeds to score 200** in CI. Any seed the bot cannot clear is a generator bug and fails the build.
+7. The first 3 pairs follow the onboarding rules in §6.2.
+
+### 5.4 Collision
+- Player vs pillar: AABB vs AABB (hitbox 22 × 42 vs pillar rect inset by 2 lp).
+- Player vs saw: circle (r = 15) vs AABB.
+- Player vs ground: `hitbox.bottom ≥ 352`.
+- Tested every tick after integration. On the first overlap → `CRASHING` state (§11.2).
+
+---
+
+## 6. Difficulty curve
+
+### 6.1 Ramp (by pair index `i` ≈ score)
+
+| Parameter | Formula | Start | Cap (reached at) |
+|---|---|---|---|
+| `SCROLL_SPEED` | `min(96, 72 + 2·⌊i/5⌋)` lp/s | 72 | 96 (i = 60) |
+| `GAP_HEIGHT` | `max(120, 142 − 2·⌊i/5⌋)` lp | 142 | 120 (i = 55) |
+| `PAIR_SPACING` | `max(128, 144 − 2·⌊i/10⌋)` lp | 144 | 128 (i = 80) |
+| `GAP_DELTA_MAX` | i < 5: 48 · i < 20: 80 · else 100 lp | 48 | 100 (i = 20) |
+| Saw-lip chance | i < 15: 0 % · 15–39: 15 % · 40+: 25 % | 0 % | 25 % |
+| Sliding chance | i < 25: 0 % · 25–49: 15 % (A = 12 lp) · 50+: 25 % (A = 20 lp) | 0 % | 25 % |
+
+**Plateau from score 80:** nothing changes after that. The game stays endless and fair at max difficulty ("0 s to forever").
+
+Approximate pacing for a skilled player:
+
+| Score | Elapsed time |
+|---|---|
+| 10 | ~22 s |
+| 25 | ~50 s |
+| 50 | ~1 min 30 s |
+| 100 | ~2 min 40 s |
+
+Scroll speed changes are eased over 0.5 s (no sudden jumps). Gap and spacing only affect pairs that haven't spawned yet, so nothing on screen changes shape.
+
+### 6.2 First 10 seconds (onboarding)
+
+| Time | What happens | Purpose |
+|---|---|---|
+| 0.0 s | Ready screen. The character plays its "Appearing" puff (`mainCharacters.appearing`, 350 ms), then hovers with an idle bob. A pulsing pixel **finger-tap icon** sits under the character. No text. | Show the one action without words. |
+| First tap | The run starts and the character hops. The tap icon fades out in 150 ms. | The first input is already gameplay. |
+| 0–2.5 s | Open sky, scrolling ground, no obstacles. | Learn the hop/fall rhythm safely. |
+| ~2.5 s | **Pair 0:** gap 150 lp, centre within ±16 lp of 168. | Passable just by keeping the rhythm. |
+| ~4.5–6.5 s | **Pairs 1–2:** gap 150 lp, `Δ ≤ 32`. | The first small adjustment. |
+| ~8.5–10 s | **Pairs 3–4:** normal curve (gap 142, `Δ ≤ 48`). Score ≈ 4. | Normal play begins. |
+
+- If a player dies **before scoring** in 3 runs in a row, the tap icon comes back on the next Ready screen, and the first two pairs use gap 158 for that run.
+- No text tutorial and no pop-ups.
+
+---
+
+## 7. Scoring and progression
+
+| Element | Rule |
+|---|---|
+| Score | +1 when a pair's trailing edge passes `PLAYER_X` (`pair.x + 32 < 56`). Integer. No combos, multipliers or bonuses. |
+| Best score | Highest score across all characters. Persisted (§11.5). Shown on Title and Game Over. |
+| Best per character | Highest score with each character. Shown under the character in the selector and on Game Over. |
+| "NOVO!" badge | Shown on Game Over when the overall or character best is beaten. It says which: "NOVO RECORDE!" (overall) or "RECORDE DO PERSONAGEM!" (character). |
+| Milestones | At 10, 25, 50, 100, then every 100: a confetti burst (`other.confetti`) and a brighter chime. Purely celebratory. |
+| Characters | **All 6 are free from the start.** Purely cosmetic: the same hitbox, physics and course. |
+| Unlockables / achievements / currency | **None.** |
+| Assist-mode scores | Saved separately as "assist best". Shown with a small turtle icon. Never overwrite the normal best. |
+
+**Why this keeps it simple:** the only number that matters is the score. There's nothing to grind, buy or unlock, so a player's first run is the real game. Per-character bests add replay value through identity ("beat my score with Bia") without adding systems.
+
+---
+
+## 8. Game feel and juice
+
+### 8.1 Hop
+- Squash and stretch: on press, scale to (0.8, 1.25) for 80 ms, then ease-out back to (1, 1) over 120 ms. The pivot is at the sprite centre and the hitbox does not change.
+- The `doubleJump` animation plays once (6 frames at 20 fps = 300 ms), then switches to `jump` (vy < −60) or `fall` (vy > +60).
+- Dust puff: 3 × `other.dustParticle` spawned 6 lp below the character. Each drifts down-left at 20–40 lp/s, fades out over 300 ms and shrinks 1 → 0.5.
+- SFX `hop`: a short airy puff. Pitch randomized ±4 % so repeated taps don't feel robotic.
+
+### 8.2 Scoring
+- Score digits pop: scale 1.3 → 1.0 over 150 ms.
+- SFX `point`: a 2-note chime. Its pitch rises a semitone every 5 consecutive points and resets every 25 (it caps after that).
+- Milestone: confetti (12 particles, 600 ms), SFX `milestone`, and the score briefly turns gold for 400 ms.
+
+### 8.3 Death
+| t (ms) | Effect |
+|---|---|
+| 0 | Hit-stop: the whole sim freezes for 80 ms. The character flashes pure white for 2 frames. SFX `crash`. Android haptic `navigator.vibrate(40)` (no-op on iOS). |
+| 0 | Screen shake: amplitude 6 lp, decaying exponentially over 250 ms, random direction each tick, offsets rounded to whole lp. |
+| 0 | Full-screen white flash at 15 % opacity, fading over 100 ms. |
+| 80 | The death animation plays: pack heroes use `hit` (7 frames); Bia and Biel use crash poses 3 → 4 → 5. The character pops up 24 lp, then falls with gravity off the bottom of the screen, rotating to +90°. Scrolling stops. |
+| 80 | SFX `fall`: a descending whistle. Music ducks to 30 % volume. |
+| 600 | The Game Over panel slides up from the bottom in 200 ms (ease-out-back). |
+| 1000 | Restart lockout ends (400 ms after the panel appears). |
+
+### 8.4 Quick restart flow
+- Tap anywhere on Game Over (except Home) → Ready, with no fade: the world resets instantly and the character plays "Appearing" (350 ms).
+- **Target: death → playing again ≤ 1.5 s** (0.6 s crash + 0.4 s lockout + 0.35 s appear + the player's tap). A buffered tap during Appearing fires immediately.
+- Each restart uses a new seed (§11.8). The previous course is never replayed.
+
+### 8.5 Ambient
+- Parallax layers drift (§10.2). Clouds keep drifting slowly on Title and Game Over (the world never looks "dead").
+- The character's idle animation plays on Title and Ready.
+- Saws spin, and sliding pairs' chains sway (visual only).
+
+---
+
+## 9. Screens and UI flow
+
+```mermaid
+stateDiagram-v2
+    [*] --> Boot
+    Boot --> Title: assets loaded
+    Title --> Settings: Settings button
+    Settings --> Title: Close
+    Title --> Ready: Play button / tap character
+    Ready --> Playing: first tap (hops)
+    Playing --> Crashing: collision
+    Playing --> Paused: app hidden / blur
+    Paused --> Playing: tap → 3-2-1
+    Crashing --> GameOver: after 600 ms
+    GameOver --> Ready: tap anywhere (after 400 ms)
+    GameOver --> Title: Home button
+```
+
+The mock-up (`assets/pixel-adventure/mock-up.jpeg`) is the visual reference for **Playing**, with these **removed**: hearts and lives, fruits and the fruit counter, the "SPACE / TAP TO JUMP" hint, the bottom-left menu icon, the "TAP TO JUMP • 1 BUTTON GAME" banner and the pause button. Only the score stays on screen.
+
+### Screen elements
+
+All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 10 per glyph), drawn at integer scales. All buttons use `menu.buttons` (21 × 22 icons) drawn at 2× in logical pixels. Minimum touch target: **44 × 44 CSS px** (the hit area is padded beyond the icon if needed).
+
+| Screen | Element | Details |
+|---|---|---|
+| **Boot** | Progress bar | A thin pixel bar in the centre over the sky colour. Usually gone in < 1 s. |
+| **Title** | Logo "É POMBA!" | Bitmap font at 3×, white with a 1 lp dark shadow, in the top third. Gentle 2 lp bob. The "É" needs the custom accented glyph (§9.1). |
+| | Character carousel | The selected character at 3× scale playing `idle`, standing on a small grass tile. ◀ `Previous` / `Next` ▶ buttons on each side. Swiping left/right also works. The name below it (e.g. "BIEL", "NINJA FROG": pack heroes keep their pack names) and that character's best ("RECORDE 34"). Tapping the character = Play. |
+| | Play button | `Play.png` at 3×, centred below the carousel. |
+| | Best score | "RECORDE 41" (overall), small, above the Play button. Hidden if 0. |
+| | Settings button | `Settings.png`, bottom-left. |
+| | Sound toggle | `Volume.png`, bottom-right. Mutes all audio, with a crossed-out state. |
+| **Settings** (modal) | Toggles | Music on/off, SFX on/off, Haptics on/off (hidden on iOS), Reduced motion, Assist mode, Hazard outlines. Each row: an icon + its pt-BR label (§9.1) + a pixel checkbox. |
+| | Close button | `Close.png`, top-right of the panel. |
+| **Ready** | Character | Hovering at (56, 168) with an idle bob. |
+| | Tap icon | A pixel finger icon pulsing (scale 1 ↔ 1.15, 0.6 s) under the character. Shown on the first 3 runs, and again after 3 zero-score runs. No text. |
+| | Score | "0" at the top, to show where the score will be. |
+| **Playing** | Score | The **only** HUD element. Top-centre, bitmap digits at 3× (24 × 30 lp per digit), white with a dark outline, placed below the safe-area inset (notch). |
+| **Paused** (automatic) | Dim + icon | 50 % dark overlay, a big ▶ (`Play.png`). Tap → 3-2-1 countdown (1 s each) → playing. Triggered only by `visibilitychange` / `blur` (call, app switch). There is no pause button. |
+| **Game Over** (panel) | Score | The run's score, large (3×). |
+| | Best | "RECORDE n", with a gold "NOVO!" tag if beaten (overall or character). |
+| | Character best | The character in its dazed pose (Bia/Biel: crash pose 6, sitting with stars; pack heroes: the last `hit` frame) at 2×, next to its best. |
+| | Restart button | `Restart.png` at 3×, centred. Tapping anywhere outside Home does the same. |
+| | Home button | `Back.png` → Title (to change character or settings). |
+
+### 9.1 Language: pt-BR strings
+
+The whole game is in Brazilian Portuguese. All strings live in one module (`src/strings.ts`, a single `pt` object) so that no text is hard-coded in UI code. The HTML uses `<html lang="pt-BR">`. The PWA manifest uses `name: "É POMBA!"` and `short_name: "É Pomba"`. Bitmap text is drawn in uppercase.
+
+| Key | Text (pt-BR) | Where |
+|---|---|---|
+| `title` | É POMBA! | Title logo, tab title, PWA name |
+| `best` | RECORDE | Title, carousel, Game Over |
+| `newBest` | NOVO! | Game Over tag |
+| `newOverallBest` | NOVO RECORDE! | Game Over, overall best beaten |
+| `newCharBest` | RECORDE DO PERSONAGEM! | Game Over, character best beaten |
+| `assistBest` | RECORDE ASSISTIDO | Game Over / Title in assist mode |
+| `gameOver` | FIM DE JOGO | Game Over panel header |
+| `score` | PONTOS | Game Over label above the run's score |
+| `settings` | CONFIGURAÇÕES | Settings panel header |
+| `music` | MÚSICA | Settings |
+| `sfx` | EFEITOS SONOROS | Settings |
+| `haptics` | VIBRAÇÃO | Settings (Android) |
+| `reducedMotion` | MENOS MOVIMENTO | Settings |
+| `assist` | MODO ASSISTIDO | Settings |
+| `hazardOutline` | CONTORNO NOS OBSTÁCULOS | Settings |
+| `rotate` | GIRE O CELULAR | Landscape-on-phone screen (with icon) |
+| `loading` | CARREGANDO... | Boot (only if loading takes > 1 s) |
+| `credits` | ARTE: PIXEL ADVENTURE POR PIXEL FROG | Settings footer |
+| `paused` | PAUSADO | Auto-pause overlay |
+| Character names | BIA, BIEL, MASK DUDE, NINJA FROG, PINK MAN, VIRTUAL GUY | Carousel |
+
+The game remains playable without reading: Ready and Playing use icons and digits only.
+
+**Font coverage (done):**
+- **Pack font** (`roles.font`: `menu.text.textWhite` / `textBlack`). An 8 × 10 cell grid containing `A–Z`, `0–9` and `. , : ? ! ( ) + -`, uppercase only. Its glyph layout is in each entry's `chars` array in `assets.json` (one string per grid row).
+- **Accent strip** (`roles.fontAccents`: `menu.text.accentsWhite` / `accentsBlack`, `Text Accents (White|Black) (8x14).png`). Contains **Á À Â Ã É Ê Í Ó Ô Õ Ú Ç**. Generated by `tools/make_accent_font.py`, which copies the base letters pixel-for-pixel from the pack sheet and adds the marks. Cells are 8 × 14: the accent is in rows 0–1, the letter in rows 3–10 and the Ç tail in rows 11–13. Draw an accent glyph at **y − 2** (its `offsetY`) relative to where a base glyph would go. Leave ≥ 3 lp of extra line spacing above accented lines and 2 lp below.
+- No ellipsis glyph. Use three periods ("...").
+- **Glyph lookup:** character → (sheet, column, row, offsetY), built from the `chars` arrays. An unknown character logs a warning in dev and renders as a blank cell.
+
+---
+
+## 10. Art and audio direction
+
+### 10.1 Style and palette
+- Chibi pixel art with 1 lp dark outlines and flat shading with 1–2 highlight tones, matching Pixel Adventure.
+- Rendering: nearest-neighbour only, integer scaling, no smoothing, no sub-pixel positions (render positions are rounded to whole lp).
+
+| Role | Hex (approximate, sample from the assets when implementing) |
+|---|---|
+| Sky top | `#4FA8E8` |
+| Sky horizon | `#CDEBFA` |
+| Clouds | `#FFFFFF`, shade `#DDEFFB` |
+| Grass | `#6CC33F`, shadow `#3E8F2A` |
+| Dirt | `#C8743F`, dark `#8E4B2B` |
+| Brick | `#D0583A` |
+| Stone / metal (saw) | `#8A94A2`, highlight `#C9D2DC` |
+| Outline | `#2A1D1A` |
+| UI text | `#FFFFFF` on `#2A1D1A` shadow; gold `#F6C343` for NOVO! and milestones |
+
+### 10.2 Layers (back to front) and parallax
+
+| z | Layer | Source | Scroll factor | Notes |
+|---|---|---|---|---|
+| 0 | Sky | Vertical gradient quad (MVP: `background.blue` 64 × 64 tile) | 0 (MVP tile drifts diagonally at 8 lp/s, like the pack does) | Static colour field. |
+| 1 | Far cloud bank | **Art from the creator** (216 × 96 tileable strip) | 0.10 | Soft, low-contrast, near the horizon. |
+| 2 | Mid clouds | **Art from the creator** (3 cloud sprites, 48–80 lp wide) | 0.30 | Randomly placed (seeded, visual only). |
+| 3 | Near clouds | **Art from the creator** (2 small sprites) | 0.50 | Sparse, 1–2 on screen. |
+| 4 | Pillars, saws | `terrain.terrain`, `traps.saw.on`, `traps.platforms.chain` | 1.00 | Gameplay layer. |
+| 5 | Particles | `other.dustParticle`, `other.confetti` | 1.00 / screen | |
+| 6 | Character | Player skin | — (fixed x) | |
+| 7 | Ground | `terrain.terrain` grass-dirt row, 32 lp | 1.00 | |
+| 8 | HUD / UI | Bitmap font, `menu.buttons` | — | |
+
+**Pillar skins** (visual variety, chosen per pair by seeded roll from the skins unlocked by the current score band):
+
+| Score band | Skins in the pool |
+|---|---|
+| 0–24 | Grass-dirt |
+| 25–49 | + Brick |
+| 50–99 | + Stone |
+| 100+ | + Gold |
+
+Tile indices for each skin are in `assets.json` under `roles.pillarSkins` (grass-dirt, brick, stone/metal and gold blocks of `terrain.terrain`).
+
+### 10.3 Characters (all cosmetic, all free)
+
+The roster is **Bia and Biel only** (decided by the creator, 2026-12-09). The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
+
+| Character | Source | Animations available | Prep needed |
+|---|---|---|---|
+| **Biel** | `mainCharacters.biel`: `normal.png`, `moves.png` (8 poses), `crashing.png` (6 poses). All transparent PNGs, ~1024-scale. | Full set | **Complete.** The grey some viewers show sits under alpha 0. Threshold alpha at 128 to drop the soft edge pixels. Each pose is about 53 art-pixels tall and is used at one texel per art pixel in a 64 × 64 frame. Moves → animation: idle = `normal.png` only (one still frame; it is cleaner than moves pose 1), doubleJump = poses 3 → 4, jump = pose 4, fall = pose 5. Crash → see the table below. |
+| **Bia** | `mainCharacters.bia`: `normal.jpeg`, `moves.jpeg` (8 poses, matching Biel's), `crashing.png` (6 poses, transparent). | Full set | **Complete.** The JPEGs sit on a clean white background (253–255). Cut it out by flood-filling white from **outside** each pose only, because her bikini has white inside the outline that must stay. Then the same steps and pose mapping as Biel. |
+
+**Crash poses (Bia and Biel, `crashing`, 6 frames, same layout for both):**
+
+| Pose | Shows | Used for |
+|---|---|---|
+| 1 | Scared, arms forward | Spare (possible "near miss" flinch, post-v1.0) |
+| 2 | Bracing, eyes shut | Spare |
+| 3 | Impact, with a yellow burst | The 80 ms hit-stop (§8.3) |
+| 4 | Dizzy, falling back | Death fall, first half |
+| 5 | Dizzy, slumping | Death fall, second half |
+| 6 | Sitting dazed, stars circling | **Game Over panel**, next to the score |
+
+Crash frames are larger than the move frames (the burst and stars stick out), anchored bottom-centre on the feet line. The hitbox doesn't matter by then.
+
+**Fallback for missing frames:** if a skin is missing an animation, it animates procedurally. The hop is squash-stretch (§8.1), jump/fall is rotation only, and hit is a white flash + a 2 lp shake. Both characters have full art, so this is only a safety net.
+
+Plain nearest-neighbour downscaling of the large art loses the face, so the frames are **native resolution**. The source art is pixel art scaled up (about 4.7 source px per art pixel on the `moves` sheets, 16 on `normal.png`; Bia's crash sheet is finer at about 3.4, and Biel's crash sheet has non-square art pixels of about 4.7 × 3.3). `tools/make_custom_sprites.mjs` detects each sheet's grid and samples one texel per art pixel, so nothing is lost. Move poses go in **64 × 64** frames at 1 texel = 1 lp, so they share the world's pixel size. Crash poses keep their own finer texels, scaled by the grid ratio (`lpPerTexelX/Y` in `assets.json`) to match the moves on screen. The characters are drawn in a second, full-resolution pass (`Stage.hdScene`) with every texel a whole number of device pixels; that pass is clipped at the ground line, so the death fall still goes behind the ground.
+
+### 10.4 Audio
+**Done:** `src/audio/sound.js`. Everything (music and SFX) is synthesized live with the Web Audio API, so there are **no audio files**, nothing to license and nothing to download. It is all original. **Nothing resembles Flappy Bird's wing flap, "point" ding or "hit/die" sounds.** Preview every sound with `tools/audio-lab.html` (serve the repo over HTTP, e.g. `python -m http.server`).
+
+API: `createSound()` → `unlock()` (call it inside the first tap), `play(name, opts)`, `startMusic()`, `stopMusic()`, `duck(level, seconds)`, `setMusicEnabled()`, `setSfxEnabled()`, `suspend()` / `resume()`. For `point`, pass `{ streak: floor((score % 25) / 5) }` to get the rising pitch in §8.2.
+
+Mix (checked by rendering offline): music at about −24 dB RMS sits under the SFX (about −20 to −26 dB). The worst case (music + 4 hops/s + crash + fall) peaks at 0.84 with no clipping, behind a limiter on the master bus. The music scheduler only creates notes 120 ms ahead, and it renders about 21× faster than real time.
+
+| Cue | When | Description | Length |
+|---|---|---|---|
+| `hop` | Every hop | Soft air puff with a tiny rising "boing" (pitch ±4 %) | 80–120 ms |
+| `point` | +1 score | 2-note marimba chime, rising pitch per streak (§8.2) | 150 ms |
+| `milestone` | 10 / 25 / 50 / 100… | 4-note arpeggio + sparkle | 500 ms |
+| `crash` | Collision | Crunchy thud + bonk | 200 ms |
+| `fall` | After the crash | Descending slide whistle | 500 ms |
+| `appear` | Ready (Appearing anim) | Magic "poof" | 250 ms |
+| `ui_tap` | Any button | Short click | 40 ms |
+| `new_best` | Game Over with NOVO! | Short fanfare (3 notes) | 600 ms |
+| **Music** "Céu Aberto" | Title + Playing | Original chiptune in G major at 100 BPM (close to the ~1.7 taps/s hop rhythm), AABA form, 32 bars. Pulse-wave lead with echo, triangle bass, off-beat chord stabs, synthesized drums. The B section lifts with four-on-the-floor kick and 16th hats. Loops seamlessly. Ducks to 30 % on crash and returns over 1 s on Ready. | 76.8 s loop |
+
+Formats: none. The audio code is about 10 KB of JavaScript. iOS: the mute switch silences web audio, which is expected.
+
+---
+
+## 11. Technical design
+
+### 11.1 Stack and project layout
+- **Three.js** (r16x+), **TypeScript**, **Vite**. Static build hosted on **Netlify**. No backend for solo play.
+- The Three.js agent skills in `.agents/skills/threejs-*` apply here.
+
+```
+src/
+  main.ts              # boot, resize, rAF loop
+  config.ts            # every tuning constant from §4/§6 (single source of truth)
+  assets/              # loader reading assets/assets.json → textures + frame tables
+  sim/                 # PURE, deterministic, no Three.js, no DOM, no Math.random
+    rng.ts             # mulberry32 + hash(seed, i)
+    course.ts          # pairAt(seed, i), difficulty(i)
+    world.ts           # WorldState, step(state, inputs) → state
+    collide.ts
+  render/
+    stage.ts           # renderer, ortho camera, low-res render target, upscale pass
+    sprites.ts         # SpriteMesh (per-sprite UV frame), TileBatch (InstancedMesh)
+    player-view.ts, course-view.ts, parallax.ts, particles.ts, hud.ts
+  ui/                  # DOM overlay screens (title, settings, game over)
+  strings.ts           # every player-facing string, pt-BR (§9.1)
+  input.ts             # pointer + keyboard → timestamped press queue
+  audio/sound.js       # DONE: synthesized SFX + music "Céu Aberto", ducking, iOS unlock
+  save.ts              # localStorage with versioned schema
+  fsm.ts               # game state machine
+```
+
+### 11.2 Game state machine
+
+| State | Sim running? | Input | Enter actions | Exit condition |
+|---|---|---|---|---|
+| `BOOT` | No | — | Load `assets/assets.json` and textures, set up audio | Loaded → `TITLE` |
+| `TITLE` | No (parallax only) | UI buttons, swipe | Show the Title DOM overlay, music on | Play → `READY` |
+| `READY` | No gravity; hover bob | Press → start | New seed, reset world, "Appearing" anim, show the tap icon (if onboarding) | Press (buffered if during Appearing) → `PLAYING` + hop |
+| `PLAYING` | Yes, 60 Hz | Press → hop | Hide the icon | Collision → `CRASHING`; hidden/blur → `PAUSED` |
+| `PAUSED` | No | Tap → countdown | Dim overlay, music paused | Countdown done → `PLAYING` |
+| `CRASHING` | Only the player's death fall | Ignored | Hit-stop, shake, SFX, save stats | 600 ms → `GAME_OVER` |
+| `GAME_OVER` | No (parallax only) | After 400 ms: press → restart | Update bests, save, show the panel | Press → `READY`; Home → `TITLE` |
+
+### 11.3 Scene and entity structure (Three.js)
+
+```
+Scene
+├─ OrthographicCamera (left 0, right viewW, top 0, bottom viewH; y-down via flipped bounds)
+├─ ParallaxGroup
+│   ├─ Sky (Mesh, gradient ShaderMaterial or tiled texture)
+│   └─ CloudLayer ×3 (SpriteMesh pool, wrap-around)
+├─ CourseGroup
+│   ├─ PillarTiles (InstancedMesh, ≤ 400 instances, per-instance tile UV via InstancedBufferAttribute)
+│   ├─ Saws (SpriteMesh pool ×4)
+│   └─ Chains (InstancedMesh)
+├─ ParticleGroup (SpriteMesh pool ×64)
+├─ Player (SpriteMesh + AnimationController)
+├─ Ground (InstancedMesh, scroll via UV offset)
+└─ Hud (score digits: SpriteMesh pool ×6, bitmap font atlas)
+```
+- **SpriteMesh:** a `Mesh(PlaneGeometry(1,1), MeshBasicMaterial({ map, alphaTest: 0.5, transparent: false }))` with its own UV attribute updated for the current frame. The texture is shared per sheet. `alphaTest` avoids transparency sorting. Particles use `transparent: true` for fades.
+- **Textures:** `magFilter = minFilter = NearestFilter`, `generateMipmaps = false`. Colour is pass-through (`ColorManagement` off, `NoColorSpace` textures), so the pack's colours render byte-exact through the low-res target.
+- **Draw calls:** target < 20 per frame.
+- **Render vs sim separation:** views read `WorldState` (previous and current tick) and interpolate positions by `alpha = accumulator / dt`, then round to whole lp.
+
+### 11.4 Object pooling
+
+| Pool | Size | Reuse trigger |
+|---|---|---|
+| Pillar pair records (sim) | 6 | x + width < −16 → recycle as the next `pairAt(seed, i)` |
+| Pillar tile instances | 400 | Rebuilt per pair on activation (`setMatrixAt` + UV attribute) |
+| Saws | 4 | With their pair |
+| Particles | 64 | Expired → back to the free list. When full, the oldest is reused. |
+| Score digits | 6 | Static |
+
+No `new` in `step()` or the render loop after boot. Vectors are preallocated scratch objects.
+
+### 11.5 Save data
+- **Where:** `localStorage`, key `ePomba.save`. If storage throws (private mode), fall back to in-memory and the game still works.
+- **When:** written on Game Over, on settings changes and on character changes. Never during `PLAYING`.
+
+```json
+{
+  "version": 1,
+  "bestScore": 41,
+  "bestByCharacter": { "biel": 34, "bia": 12, "ninjaFrog": 41, "maskDude": 0, "pinkMan": 0, "virtualGuy": 0 },
+  "assistBest": 0,
+  "selectedCharacter": "biel",
+  "settings": { "music": true, "sfx": true, "haptics": true, "reducedMotion": null, "assist": false, "hazardOutline": false },
+  "stats": { "runs": 128, "hops": 9312, "zeroRunsInARow": 0 }
+}
+```
+`reducedMotion: null` = follow the OS `prefers-reduced-motion` setting. Load → validate → migrate by `version` → fill defaults for missing keys.
+
+### 11.6 Resolution, scaling and FPS
+- **Logical playfield:** 216 × 384 lp. The view can extend to **viewW ∈ [216, 240]** and **viewH ∈ [384, 520]** to fill the phone's aspect ratio:
+  - `scale = max(1, floor(min(deviceW / 216, deviceH / 384)))`, in **device** pixels (CSS px × DPR).
+  - `viewW = min(240, floor(deviceW / scale))` and `viewH = min(520, floor(deviceH / scale))`. Any leftover is letterboxed with the sky colour.
+  - Extra height: the top 40 % shows sky above the playfield (top pillars extend up), and the bottom 60 % shows extra ground/underground tiles. The playfield is vertically centred within that.
+  - Extra width shows more look-ahead on the right, capped at 240, so no device gets a meaningful advantage.
+  - Example, iPhone 15 (1179 × 2556): scale 5 → view 235 × 511.
+  - Example, Android 1080 × 2400: scale 5 → view 216 × 480.
+- **Pipeline:** render the scene into a `WebGLRenderTarget(viewW, viewH)` with NearestFilter, then draw it to the canvas with a fullscreen quad at `viewW·scale × viewH·scale` device pixels. Rotated sprites stay chunky and pixel-consistent.
+- `renderer.setPixelRatio(1)`. The canvas backing size is set manually. `antialias: false`.
+- **FPS:** sim fixed at 60 Hz (accumulator, max 5 steps per frame to avoid a spiral of death). Render on every `requestAnimationFrame`, interpolated (smooth on 90/120 Hz screens).
+- **Performance budget:** 60 fps on iPhone 11 and Galaxy A52. JS heap < 40 MB. Initial download < 2 MB. Title interactive < 2 s on 4G.
+- **Safe areas:** `viewport-fit=cover`. The HUD and buttons respect `env(safe-area-inset-*)`.
+- **PWA:** `manifest.webmanifest` with `display: standalone`, `orientation: portrait`, icons. Service worker caches all assets for offline play. On iOS this is the only way to hide the browser chrome.
+- **Landscape on a phone:** show a "rotate your phone" pixel icon. **Desktop:** the portrait view is centred, with sky letterboxing.
+
+### 11.7 Input handling
+- `pointerdown` on the canvas (covers touch, mouse and pen) → `input.press(performance.now())`. `{ passive: false }` + `preventDefault()`.
+- `keydown` (`Space`, `ArrowUp`, `KeyW`) with `!e.repeat` → press. `preventDefault()` on Space to stop page scroll.
+- DOM UI buttons call `stopPropagation()`, so a button press never hops.
+- At the start of each tick, the sim consumes all presses with `timestamp ≤ tickTime` as **one** hop.
+- On the first gesture: `audioContext.resume()` (needed on iOS).
+- Also: disable the context menu and long-press callout. Gamepad support (button 0) is a nice-to-have.
+
+### 11.8 Multiplayer-ready architecture (solo ships first)
+Multiplayer is **not** in MVP or v1.0, but these rules are mandatory from the MVP so it can be added later without a rewrite:
+1. **Deterministic sim:** `sim/` is pure TypeScript and is advanced only by `step(state, pressesThisTick)`. No `Math.random`, `Date.now`, DOM or Three.js inside it. Sliding pairs use a **triangle wave** (not `Math.sin`, whose output can differ between JS engines).
+2. **Seeded course:** `seed` is a uint32 per run. `pairAt(seed, i)` uses `hash32(seed, i)` → mulberry32, so any pair can be generated directly. A late joiner can compute pair 57 without replaying 0–56.
+3. **Difficulty by pair index, not live score:** everyone gets the same course and the same speed at the same point (§5.2).
+4. **Input log:** every run records `{ seed, configVersion, presses: tick[] }`. Replaying it must reproduce the same score (this is a unit test). It also enables ghost replays later.
+5. **Net-ready state:** each player's networked state is `{ tick, y, vy, alive, score, characterId }`, which matches CLAUDE.md.
+6. **Assist flag:** runs record `assist: true/false`. Rooms will require it to be off.
+
+Future multiplayer sketch (post-v1.0): a realtime backend such as PartyKit or Cloudflare Durable Objects. Netlify can't hold WebSockets. The flow is room code → shared seed + start time → each client simulates locally, sends state at 10 Hz, and renders other players as semi-transparent ghosts (no player-player collision) → the last one alive wins.
+
+---
+
+## 12. Accessibility
+
+| Feature | Spec | Default |
+|---|---|---|
+| Colourblind-safe hazards | Every lethal object is identified by **shape and solidity**, not colour: everything solid kills and nothing else exists. Saws are identified by silhouette and spin. No information is colour-only (NOVO! also uses a tag shape, and milestones also use confetti). | Always |
+| Hazard outlines | Optional 1 lp white outline + 1 lp black outline around every pillar, saw and the ground (a shader on the tile batch). Helps low vision and low-contrast screens. | Off |
+| Reduced motion | Turns off screen shake, the white flash and hit-stop. Parallax runs at 50 %, the logo bob and the tap-icon pulse stop, and confetti becomes a static sparkle. | Follows `prefers-reduced-motion` |
+| No flashing | No effect flashes more than 3 times per second (WCAG 2.3.1), even with reduced motion off. | Always |
+| Audio toggles | Separate Music and SFX toggles, plus the master mute on Title. Audio pauses when the app is hidden. The game is fully playable muted: every sound has a visual equivalent. | On |
+| Haptics toggle | Android only. | On |
+| **Assist mode** | Scroll speed × 0.8, gap +16 lp, `GAP_DELTA_MAX` −20 %, difficulty caps reached 2× later. Scores go to a separate "assist best" with a turtle icon. | Off |
+| One-switch friendly | The whole game is one press. Any key in the list, any tap or any switch-access device mapped to Space works. | Always |
+| Readable UI | Bitmap text at ≥ 2× (≥ 16 lp tall), high contrast with a shadow. No reading is needed to play. | Always |
+| Touch targets | ≥ 44 × 44 CSS px. | Always |
+
+---
+
+## 13. Scope and milestones
+
+### MVP: "it's fun with one character" (solo)
+Goal: the core loop feels good on a real phone. One character, no polish beyond the basics.
+
+- [x] Scaffold Vite + TypeScript + Three.js. Add `npm run dev/build/preview` and record the commands in CLAUDE.md.
+- [x] `config.ts` with every constant from §4 and §6.
+- [x] Asset loader: read `assets/assets.json` (entry paths are relative to `assets/`), load textures with NearestFilter, build frame tables (animation / grid / frames).
+- [x] Stage: ortho camera, low-res render target, integer upscale, resize handling (§11.6).
+- [x] `rng.ts`: mulberry32 + `hash32(seed, i)`, with a unit test for determinism.
+- [x] `world.ts`: fixed-step loop (accumulator), player physics (gravity, hop, terminal velocity, ceiling clamp).
+- [x] `input.ts`: pointer + keyboard press queue, one hop per tick, `preventDefault`.
+- [x] Player view: Ninja Frog SpriteMesh with idle/jump/fall/doubleJump/hit and rotation from vy.
+- [x] `course.ts`: `pairAt(seed, i)` with the gap, centre bounds, Δ rule and onboarding pairs 0–2.
+- [x] Pillar rendering: grass-dirt skin via an InstancedMesh tile batch, top-pillar cap flipped.
+- [x] Scrolling ground (terrain tiles) + collision with the ground.
+- [x] `strings.ts` (pt-BR, §9.1), `<html lang="pt-BR">`, bitmap-text renderer with glyph lookup.
+- [x] Accented glyph strip (Á À Â Ã É Ê Í Ó Ô Õ Ú Ç), indexed in `assets.json` as `roles.fontAccents`.
+- [x] AABB collision player vs pillars with the hitbox shrink.
+- [x] Scoring on the trailing edge + bitmap-font score HUD.
+- [x] FSM: READY → PLAYING → CRASHING → GAME_OVER → READY.
+- [x] Minimal Game Over: score, best, tap to restart (400 ms lockout).
+- [x] `save.ts`: best score in localStorage.
+- [x] Difficulty curve from §6.1 (no special pairs yet).
+- [x] Sky background (`background.blue` tile).
+- [x] Input-log replay test: same seed + presses → same score.
+- [ ] Deploy to Netlify as `ehpomba-jamamigames` (`netlify.toml` is ready). Playtest on an iPhone and an Android phone.
+
+### v1.0: "complete, polished, shareable"
+- [x] **Characters:** Mask Dude, Pink Man, Virtual Guy wired up through `roles.playerSkins`. (Later removed: the roster is Bia and Biel only, §10.3.)
+- [ ] Every pt-BR string from §9.1 on screen (done) and checked on a real phone (to do).
+- [x] **Biel** (all source art received): extract the `moves` and `crashing` poses as game frames (64 × 64 native moves, native crash; first done as 32 × 32) and add the strips to `assets.json`. Done automatically by `npm run sprites` (`tools/make_custom_sprites.mjs`); hand touch-up is optional.
+- [x] **Bia** (all source art received): cut the white background out of the JPEGs (flood fill from outside), then the same steps as Biel (same tool).
+- [x] Procedural animation fallback for skins with missing frames.
+- [x] Title screen with character carousel (Previous/Next, swipe), Play, best, settings, mute.
+- [x] Per-character best + NOVO! badge logic.
+- [x] Ready screen: Appearing animation, tap icon, buffered first press.
+- [x] Saw-lip pairs (from score 15) with circle collision and gap compensation.
+- [x] Sliding pairs (from score 25) with triangle wave and chain visuals.
+- [x] Never two special pairs in a row; Δ + amplitude budget.
+- [x] Headless fairness bot: 10,000 seeds to score 200 (`npm run test:fairness`; there is no CI yet).
+- [x] Pillar skins by score band (`roles.pillarSkins` in `assets.json`).
+- [ ] Parallax: 3 cloud layers + sky gradient (**art provided by the creator later**). The sky tile drift is done; the cloud layers wait for the art.
+- [x] Juice: squash/stretch, dust puffs, score pop, hit-stop, shake, flash, death fall, confetti milestones.
+- [x] Audio engine, SFX set and music loop (`src/audio/sound.js`, §10.4).
+- [x] Wire the audio into the game: unlock on the first tap, the cues from §8, ducking, settings toggles, suspend when hidden.
+- [x] Settings modal: music, SFX, haptics, reduced motion, assist, hazard outlines.
+- [x] Reduced-motion and hazard-outline implementations.
+- [x] Assist mode + separate assist best.
+- [x] Auto-pause on hidden/blur with 3-2-1 resume.
+- [x] Safe-area insets, rotate-phone screen, desktop letterbox.
+- [x] PWA manifest + service worker (offline), app icons.
+- [x] Save schema v1 with migration + in-memory fallback.
+- [ ] Performance pass: < 20 draw calls (done: 5–10 measured), no per-frame allocation in the sim (done; the render path still creates small option objects), 60 fps on the target devices (to measure).
+- [x] Credits line ("Arte: Pixel Adventure por Pixel Frog") on the Settings panel.
+
+### Nice-to-haves (post-v1.0)
+- [ ] **Multiplayer rooms** (§11.8): choose the backend (PartyKit or Cloudflare DO), room codes, shared seed + synced start, 10 Hz state, ghost rendering, last-alive-wins results.
+- [ ] Ghost of your own best run (from the input log).
+- [ ] Daily seed: everyone plays the same course today. A local "today best".
+- [ ] Share card: render the Game Over panel to a PNG and use the Web Share API ("Fiz 41 pontos com a Bia no É POMBA!").
+- [ ] Extra hazard: swinging spiked ball between pairs (`traps.spikedBall`), with a fairness budget.
+- [ ] Night / sunset sky variants by score band.
+- [ ] Per-character hop sound and trail particle colour (still cosmetic).
+- [ ] Gamepad support.
+
+---
+
+## 14. Risks and open questions
+
+### Risks
+
+| Risk | Why it matters | Mitigation |
+|---|---|---|
+| **Looks like Flappy Bird** | Grass-capped vertical columns in pairs echo green pipes. | Pillars are built from varied pack tiles (dirt, brick, stone, gold) with irregular grass overhangs and no cylindrical rim. The characters are people doing double-jumps, not birds flapping wings. The palette, sounds, name, font and UI are all different. No striped ground, no medal screen, no "Get Ready" banner. |
+| **Name implies a bird** | "É POMBA!" ("it's a dove!") with no dove could confuse players, or push the art toward a bird look-alike. | Keep the name as an in-joke (decided: no dove anywhere in the game). Do **not** add a bird as the player. |
+| **Accented text** | The pack's bitmap font has no accented letters, but pt-BR needs É, Ç, Ã, Ú and others. | **Resolved:** a matching accent strip was drawn (§9.1). The remaining risk is the thin tilde (Ã, Õ), which is limited to 2 rows. Check that it reads clearly at 2× on a phone. |
+| **Custom character quality** | Bia and Biel are 1024 px art with backgrounds. Downscaled, they'll clash with the 32 px pack. | Resolved: native-resolution 64 × 64 frames (§10.3). |
+| **Mobile-web input latency / gestures** | iOS Safari double-tap zoom, scrolling and the audio unlock can wreck the feel. | `touch-action: none`, `preventDefault`, `pointerdown` (not `click`), audio resumed on the first gesture. Test on a real device in MVP. |
+| **Three.js is overkill for 2D** | More setup than Canvas 2D, and transparency sorting pitfalls. | Ortho camera, `alphaTest` sprites, a low-res render target. The pipeline is small and fixed once built. |
+| **Too hard too early** | Genre players quit if they die before the first point. | Onboarding pairs, the 2.5 s empty start, the comeback rule after 3 zero-score runs, assist mode. |
+| **Boring at the plateau** | Score 80+ has no new content. | That's intended (endless skill test). Skins rotate, and milestones keep firing every 100. |
+| **Asset licence** | There's no licence file in the repo. | Check the Pixel Adventure licence on its download page and add credits. |
+| **Determinism drift** | Float or engine differences would break future multiplayer and replays. | Pure sim, no `Math.sin`/`Math.random`, a replay unit test in CI. |
+
+### Resolved questions (decided by the creator, 2026-12-09)
+1. **No dove** anywhere in the game: not on the logo or in the background. The name stays as it is.
+2. **Bia and Biel sprites are made as part of v1.0** (see the v1.0 checklist); now 64 × 64 native frames.
+3. **The whole game is in Portuguese (pt-BR)** (§9.1).
+4. **The pack heroes keep their pack names:** Mask Dude, Ninja Frog, Pink Man, Virtual Guy.
+5. **The title is "É POMBA!"** (it replaces the working title "Minha Pomba").
+
+### Open questions
+- None right now.
+
+### Playtest first (in this order)
+1. **Hop feel on a real phone:** gravity, impulse and terminal velocity only, no obstacles. Is 1.5–2 taps/s comfortable?
+2. **Gap 112 / speed 72:** do new players score ≥ 3 on their first or second run?
+3. **Time to score 10:** target a median of 3–5 runs for a new player.
+4. **Restart loop:** is death → playing ≤ 1.5 s, and does the 400 ms lockout feel right?
+5. **Plateau difficulty (score 80 settings):** can a skilled player sustain it for over 2 minutes?
+6. **Bia/Biel readability** at 64 × 64 against the sky and pillars.
+
+---
+
+## 15. Assumptions
+
+Decisions made on the creator's behalf. Change any of them in this document before implementation.
+
+1. **Orientation:** portrait (confirmed by the creator). The landscape mock-up is used only for look and feel.
+2. **Multiplayer:** solo ships first. The architecture is multiplayer-ready from the MVP: seeded deterministic sim, input logs, difficulty by pair index (confirmed by the creator). Live rooms are post-v1.0.
+3. **Characters:** cosmetic only, with identical physics and hitbox (confirmed by the creator).
+4. **Unlocks:** both characters are free from the start (confirmed by the creator). No other unlockables, achievements or currency.
+5. **Platform** = mobile web (PWA) on iOS Safari and Android Chrome, not native apps, per CLAUDE.md and Netlify hosting.
+6. **Roster** = Bia and Biel only (changed by the creator, 2026-12-09; it was Bia, Biel + the 4 Pixel Adventure heroes). Bia is the default.
+7. **The action is a double-jump hop** (the pack's `doubleJump` animation + dust puff), not wing flapping. This keeps the identity away from birds.
+8. **Logical resolution** is 216 × 384 lp, extendable to 240 × 520 for aspect ratio, with integer scaling via a low-res render target.
+9. **All tuning numbers** in §4 and §6 are starting values, to be confirmed by playtesting.
+10. **Obstacles** are earth/brick/stone/gold pillars from `terrain.terrain`, plus saw-lip and sliding variants from v1.0. Fruits, collectibles, boxes, enemies and lives from the mock-up and pack are **excluded**.
+11. **The HUD is the score only.** No pause button: the game auto-pauses on app switch. The mock-up's hints, banner, hearts, fruit counter and menu icon are removed.
+12. **One life;** touching any pillar, saw or the ground ends the run. Touching the top of the screen does not kill (a soft clamp).
+13. **Session length "0 s to forever"** = endless with a difficulty plateau at score 80. No time limit.
+14. **Clouds and the sky gradient** will be provided by the creator (confirmed by the creator). The MVP uses the pack's `background.blue` tile.
+15. **Audio** is original and synthesized in code, including the music "Céu Aberto" (the creator asked for it to be made).
+16. **Save data** is `localStorage` only. No accounts, no cloud sync, no online leaderboard.
+17. **Tech stack:** Three.js + TypeScript + Vite, built as a static site and deployed to Netlify.
+18. **UI language:** pt-BR only (confirmed by the creator). Text uses the pack bitmap font plus a custom accented glyph strip. There is no language switch.
+19. **Haptics** on Android only (the iOS web has no vibration API).
+20. **Assist-mode scores** are tracked separately so they never devalue the normal best.
+21. **Title** = "É POMBA!" (confirmed by the creator). There is no dove in the game (confirmed by the creator).
+22. **Pack heroes keep their pack names** (confirmed by the creator). Bia and Biel sprites are a v1.0 deliverable (confirmed by the creator); since 2026-12-09 they are 64 × 64 and the only characters.
+23. **Netlify site:** `ehpomba-jamamigames` (confirmed by the creator).

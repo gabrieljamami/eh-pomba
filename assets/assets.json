@@ -1,0 +1,2113 @@
+{
+  "basePath": "assets/",
+  "pack": "Pixel Adventure (pixel-adventure/)",
+  "defaultFps": 20,
+  "conventions": {
+    "animation": "Horizontal strip; frame i is at x = i * frameWidth, y = 0",
+    "grid": "Sheet of columns x rows cells of frameWidth x frameHeight (tileset or bitmap font)",
+    "image": "Single frame, draw whole image",
+    "frames": "Irregular sheet; frames lists each frame's source box {x, y, w, h}",
+    "pixelArt": "Draw with image smoothing disabled and integer scaling",
+    "customCharacters": "mainCharacters.bia and mainCharacters.biel (custom: true) are 1024px-scale art, not 32x32: scale them down to the player hitbox size"
+  },
+  "roles": {
+    "customSkins": [
+      "mainCharacters.biel",
+      "mainCharacters.bia"
+    ],
+    "customSkinPoses": {
+      "idle": "normal",
+      "moves": "moves",
+      "crash": "crashing"
+    },
+    "playerSkins": [
+      "mainCharacters.maskDude",
+      "mainCharacters.ninjaFrog",
+      "mainCharacters.pinkMan",
+      "mainCharacters.virtualGuy"
+    ],
+    "playerFlap": "doubleJump",
+    "playerRise": "jump",
+    "playerFall": "fall",
+    "playerDeath": "hit",
+    "playerSpawn": "mainCharacters.appearing",
+    "playerDespawn": "mainCharacters.desappearing",
+    "backgroundTiles": [
+      "background.blue",
+      "background.brown",
+      "background.gray",
+      "background.green",
+      "background.pink",
+      "background.purple",
+      "background.yellow"
+    ],
+    "obstacleTileset": "terrain.terrain",
+    "hazards": [
+      "traps.saw.on",
+      "traps.spikeHead.blink",
+      "traps.rockHead.blink",
+      "traps.spikedBall.spikedBall",
+      "traps.fire.on"
+    ],
+    "collectibles": [
+      "items.fruits.apple",
+      "items.fruits.bananas",
+      "items.fruits.cherries",
+      "items.fruits.kiwi",
+      "items.fruits.melon",
+      "items.fruits.orange",
+      "items.fruits.pineapple",
+      "items.fruits.strawberry"
+    ],
+    "collectedEffect": "items.fruits.collected",
+    "font": [
+      "menu.text.textWhite",
+      "menu.text.textBlack"
+    ],
+    "fontAccents": [
+      "menu.text.accentsWhite",
+      "menu.text.accentsBlack"
+    ],
+    "buttons": "menu.buttons",
+    "particles": [
+      "other.dustParticle",
+      "other.confetti"
+    ],
+    "sounds": "none in this pack",
+    "pillarSkins": {
+      "grass": {
+        "bottomCap": [
+          [
+            6,
+            0
+          ],
+          [
+            8,
+            0
+          ]
+        ],
+        "bottomBody": [
+          [
+            [
+              6,
+              1
+            ],
+            [
+              8,
+              1
+            ]
+          ]
+        ],
+        "topCap": [
+          [
+            6,
+            0
+          ],
+          [
+            8,
+            0
+          ]
+        ],
+        "topBody": [
+          [
+            [
+              6,
+              1
+            ],
+            [
+              8,
+              1
+            ]
+          ]
+        ],
+        "flipTopCap": true
+      },
+      "brick": {
+        "bottomCap": [
+          [
+            17,
+            4
+          ],
+          [
+            19,
+            4
+          ]
+        ],
+        "bottomBody": [
+          [
+            [
+              17,
+              5
+            ],
+            [
+              19,
+              5
+            ]
+          ]
+        ],
+        "topCap": [
+          [
+            17,
+            6
+          ],
+          [
+            19,
+            6
+          ]
+        ],
+        "topBody": [
+          [
+            [
+              17,
+              5
+            ],
+            [
+              19,
+              5
+            ]
+          ]
+        ],
+        "flipTopCap": false
+      },
+      "stone": {
+        "bottomCap": [
+          [
+            13,
+            5
+          ],
+          [
+            14,
+            5
+          ]
+        ],
+        "bottomBody": [
+          [
+            [
+              13,
+              6
+            ],
+            [
+              14,
+              6
+            ]
+          ],
+          [
+            [
+              13,
+              5
+            ],
+            [
+              14,
+              5
+            ]
+          ]
+        ],
+        "topCap": [
+          [
+            13,
+            6
+          ],
+          [
+            14,
+            6
+          ]
+        ],
+        "topBody": [
+          [
+            [
+              13,
+              5
+            ],
+            [
+              14,
+              5
+            ]
+          ],
+          [
+            [
+              13,
+              6
+            ],
+            [
+              14,
+              6
+            ]
+          ]
+        ],
+        "flipTopCap": false
+      },
+      "gold": {
+        "bottomCap": [
+          [
+            18,
+            9
+          ],
+          [
+            19,
+            9
+          ]
+        ],
+        "bottomBody": [
+          [
+            [
+              18,
+              10
+            ],
+            [
+              19,
+              10
+            ]
+          ],
+          [
+            [
+              18,
+              9
+            ],
+            [
+              19,
+              9
+            ]
+          ]
+        ],
+        "topCap": [
+          [
+            18,
+            10
+          ],
+          [
+            19,
+            10
+          ]
+        ],
+        "topBody": [
+          [
+            [
+              18,
+              9
+            ],
+            [
+              19,
+              9
+            ]
+          ],
+          [
+            [
+              18,
+              10
+            ],
+            [
+              19,
+              10
+            ]
+          ]
+        ],
+        "flipTopCap": false
+      }
+    },
+    "pillarSkinsNote": "Tile (column, row) pairs in terrain.terrain for a 2-tile-wide pillar. bottomCap is the top row of the bottom pillar, bottomBody repeats below it; topCap is the bottom row of the top pillar (flipped vertically when flipTopCap), topBody repeats above it",
+    "groundTiles": {
+      "top": [
+        7,
+        0
+      ],
+      "fill": [
+        7,
+        1
+      ]
+    },
+    "characters": [
+      {
+        "id": "bia",
+        "name": "BIA",
+        "anims": {
+          "idle": {
+            "key": "mainCharacters.bia.sprites.idle"
+          },
+          "doubleJump": {
+            "key": "mainCharacters.bia.sprites.doubleJump",
+            "fps": 7
+          },
+          "jump": {
+            "key": "mainCharacters.bia.sprites.jump"
+          },
+          "fall": {
+            "key": "mainCharacters.bia.sprites.fall"
+          },
+          "hit": {
+            "key": "mainCharacters.bia.sprites.crash",
+            "frames": [
+              0,
+              1,
+              2
+            ],
+            "fps": 4
+          },
+          "dazed": {
+            "key": "mainCharacters.bia.sprites.crash",
+            "frame": 3
+          }
+        }
+      },
+      {
+        "id": "biel",
+        "name": "BIEL",
+        "anims": {
+          "idle": {
+            "key": "mainCharacters.biel.sprites.idle"
+          },
+          "doubleJump": {
+            "key": "mainCharacters.biel.sprites.doubleJump",
+            "fps": 7
+          },
+          "jump": {
+            "key": "mainCharacters.biel.sprites.jump"
+          },
+          "fall": {
+            "key": "mainCharacters.biel.sprites.fall"
+          },
+          "hit": {
+            "key": "mainCharacters.biel.sprites.crash",
+            "frames": [
+              0,
+              1,
+              2
+            ],
+            "fps": 4
+          },
+          "dazed": {
+            "key": "mainCharacters.biel.sprites.crash",
+            "frame": 3
+          }
+        }
+      }
+    ],
+    "charactersNote": "Carousel order (GDD 10.3): only the creator's characters. Frames are native resolution from tools/make_custom_sprites.mjs: 64x64 move frames (1 texel = 1 lp), crash frames at lpPerTexelX/Y. Custom crash strips: impact, dizzy, dizzy, dazed"
+  },
+  "images": {
+    "background": {
+      "blue": {
+        "path": "pixel-adventure/Background/Blue.png",
+        "width": 64,
+        "height": 64,
+        "type": "image"
+      },
+      "brown": {
+        "path": "pixel-adventure/Background/Brown.png",
+        "width": 64,
+        "height": 64,
+        "type": "image"
+      },
+      "gray": {
+        "path": "pixel-adventure/Background/Gray.png",
+        "width": 64,
+        "height": 64,
+        "type": "image"
+      },
+      "green": {
+        "path": "pixel-adventure/Background/Green.png",
+        "width": 64,
+        "height": 64,
+        "type": "image"
+      },
+      "pink": {
+        "path": "pixel-adventure/Background/Pink.png",
+        "width": 64,
+        "height": 64,
+        "type": "image"
+      },
+      "purple": {
+        "path": "pixel-adventure/Background/Purple.png",
+        "width": 64,
+        "height": 64,
+        "type": "image"
+      },
+      "yellow": {
+        "path": "pixel-adventure/Background/Yellow.png",
+        "width": 64,
+        "height": 64,
+        "type": "image"
+      }
+    },
+    "items": {
+      "boxes": {
+        "box1": {
+          "break": {
+            "path": "pixel-adventure/Items/Boxes/Box1/Break.png",
+            "width": 112,
+            "height": 24,
+            "frameWidth": 28,
+            "frameHeight": 24,
+            "type": "animation",
+            "frames": 4
+          },
+          "hit": {
+            "path": "pixel-adventure/Items/Boxes/Box1/Hit (28x24).png",
+            "width": 84,
+            "height": 24,
+            "frameWidth": 28,
+            "frameHeight": 24,
+            "type": "animation",
+            "frames": 3
+          },
+          "idle": {
+            "path": "pixel-adventure/Items/Boxes/Box1/Idle.png",
+            "width": 28,
+            "height": 24,
+            "type": "image"
+          }
+        },
+        "box2": {
+          "break": {
+            "path": "pixel-adventure/Items/Boxes/Box2/Break.png",
+            "width": 112,
+            "height": 24,
+            "frameWidth": 28,
+            "frameHeight": 24,
+            "type": "animation",
+            "frames": 4
+          },
+          "hit": {
+            "path": "pixel-adventure/Items/Boxes/Box2/Hit (28x24).png",
+            "width": 112,
+            "height": 24,
+            "frameWidth": 28,
+            "frameHeight": 24,
+            "type": "animation",
+            "frames": 4
+          },
+          "idle": {
+            "path": "pixel-adventure/Items/Boxes/Box2/Idle.png",
+            "width": 28,
+            "height": 24,
+            "type": "image"
+          }
+        },
+        "box3": {
+          "break": {
+            "path": "pixel-adventure/Items/Boxes/Box3/Break.png",
+            "width": 112,
+            "height": 24,
+            "frameWidth": 28,
+            "frameHeight": 24,
+            "type": "animation",
+            "frames": 4
+          },
+          "hit": {
+            "path": "pixel-adventure/Items/Boxes/Box3/Hit (28x24).png",
+            "width": 56,
+            "height": 24,
+            "frameWidth": 28,
+            "frameHeight": 24,
+            "type": "animation",
+            "frames": 2
+          },
+          "idle": {
+            "path": "pixel-adventure/Items/Boxes/Box3/Idle.png",
+            "width": 28,
+            "height": 24,
+            "type": "image"
+          }
+        }
+      },
+      "checkpoints": {
+        "checkpoint": {
+          "checkpointFlagIdle": {
+            "path": "pixel-adventure/Items/Checkpoints/Checkpoint/Checkpoint (Flag Idle)(64x64).png",
+            "width": 640,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 10
+          },
+          "checkpointFlagOut": {
+            "path": "pixel-adventure/Items/Checkpoints/Checkpoint/Checkpoint (Flag Out) (64x64).png",
+            "width": 1664,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 26
+          },
+          "checkpointNoFlag": {
+            "path": "pixel-adventure/Items/Checkpoints/Checkpoint/Checkpoint (No Flag).png",
+            "width": 64,
+            "height": 64,
+            "type": "image"
+          }
+        },
+        "end": {
+          "endIdle": {
+            "path": "pixel-adventure/Items/Checkpoints/End/End (Idle).png",
+            "width": 64,
+            "height": 64,
+            "type": "image"
+          },
+          "endPressed": {
+            "path": "pixel-adventure/Items/Checkpoints/End/End (Pressed) (64x64).png",
+            "width": 512,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 8
+          }
+        },
+        "start": {
+          "startIdle": {
+            "path": "pixel-adventure/Items/Checkpoints/Start/Start (Idle).png",
+            "width": 64,
+            "height": 64,
+            "type": "image"
+          },
+          "startMoving": {
+            "path": "pixel-adventure/Items/Checkpoints/Start/Start (Moving) (64x64).png",
+            "width": 1088,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 17
+          }
+        }
+      },
+      "fruits": {
+        "apple": {
+          "path": "pixel-adventure/Items/Fruits/Apple.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        },
+        "bananas": {
+          "path": "pixel-adventure/Items/Fruits/Bananas.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        },
+        "cherries": {
+          "path": "pixel-adventure/Items/Fruits/Cherries.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        },
+        "collected": {
+          "path": "pixel-adventure/Items/Fruits/Collected.png",
+          "width": 192,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 6
+        },
+        "kiwi": {
+          "path": "pixel-adventure/Items/Fruits/Kiwi.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        },
+        "melon": {
+          "path": "pixel-adventure/Items/Fruits/Melon.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        },
+        "orange": {
+          "path": "pixel-adventure/Items/Fruits/Orange.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        },
+        "pineapple": {
+          "path": "pixel-adventure/Items/Fruits/Pineapple.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        },
+        "strawberry": {
+          "path": "pixel-adventure/Items/Fruits/Strawberry.png",
+          "width": 544,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 17
+        }
+      }
+    },
+    "mainCharacters": {
+      "appearing": {
+        "path": "pixel-adventure/Main Characters/Appearing (96x96).png",
+        "width": 672,
+        "height": 96,
+        "frameWidth": 96,
+        "frameHeight": 96,
+        "type": "animation",
+        "frames": 7
+      },
+      "bia": {
+        "normal": {
+          "path": "pixel-adventure/Main Characters/bia/normal.jpeg",
+          "width": 1024,
+          "height": 1024,
+          "type": "image",
+          "note": "JPEG on an opaque white background, no transparency and no animation frames. Export a transparent PNG before using it as a sprite"
+        },
+        "moves": {
+          "path": "pixel-adventure/Main Characters/bia/moves.jpeg",
+          "width": 1344,
+          "height": 756,
+          "type": "frames",
+          "frames": [
+            {
+              "x": 8,
+              "y": 301,
+              "w": 146,
+              "h": 242
+            },
+            {
+              "x": 175,
+              "y": 286,
+              "w": 147,
+              "h": 250
+            },
+            {
+              "x": 343,
+              "y": 251,
+              "w": 147,
+              "h": 249
+            },
+            {
+              "x": 510,
+              "y": 220,
+              "w": 154,
+              "h": 250
+            },
+            {
+              "x": 676,
+              "y": 229,
+              "w": 151,
+              "h": 245
+            },
+            {
+              "x": 842,
+              "y": 261,
+              "w": 159,
+              "h": 227
+            },
+            {
+              "x": 1010,
+              "y": 296,
+              "w": 161,
+              "h": 223
+            },
+            {
+              "x": 1179,
+              "y": 308,
+              "w": 147,
+              "h": 235
+            }
+          ],
+          "note": "8 poses matching biel.moves, JPEG on a clean white background (253-255), no transparency. Cut out by flood-filling white from outside each frame box only: the bikini has white inside the outline that must stay"
+        },
+        "crashing": {
+          "path": "pixel-adventure/Main Characters/bia/crashing.png",
+          "width": 1344,
+          "height": 756,
+          "type": "frames",
+          "frames": [
+            {
+              "x": 23,
+              "y": 290,
+              "w": 209,
+              "h": 242
+            },
+            {
+              "x": 235,
+              "y": 296,
+              "w": 232,
+              "h": 226
+            },
+            {
+              "x": 484,
+              "y": 253,
+              "w": 174,
+              "h": 290
+            },
+            {
+              "x": 689,
+              "y": 268,
+              "w": 184,
+              "h": 245
+            },
+            {
+              "x": 917,
+              "y": 300,
+              "w": 164,
+              "h": 243
+            },
+            {
+              "x": 1129,
+              "y": 307,
+              "w": 167,
+              "h": 245
+            }
+          ],
+          "note": "6 crash poses, transparent PNG: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling, 5 dizzy, 6 sitting dazed (with stars). Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel"
+        },
+        "custom": true,
+        "sprites": {
+          "idle": {
+            "path": "pixel-adventure/Main Characters/bia/game/Idle (64x64).png",
+            "width": 64,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 1,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "doubleJump": {
+            "path": "pixel-adventure/Main Characters/bia/game/Double Jump (64x64).png",
+            "width": 128,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 2,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "jump": {
+            "path": "pixel-adventure/Main Characters/bia/game/Jump (64x64).png",
+            "width": 64,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 1,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "fall": {
+            "path": "pixel-adventure/Main Characters/bia/game/Fall (64x64).png",
+            "width": 64,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 1,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "crash": {
+            "path": "pixel-adventure/Main Characters/bia/game/Crash (57x88).png",
+            "width": 228,
+            "height": 88,
+            "frameWidth": 57,
+            "frameHeight": 88,
+            "type": "animation",
+            "frames": 4,
+            "lpPerTexelX": 0.7172,
+            "lpPerTexelY": 0.7188
+          },
+          "note": "Generated by tools/make_custom_sprites.mjs: one texel per source art pixel, sampled on the detected grid. idle = normal only, doubleJump = poses 3-4, jump = 4, fall = 5, crash = crash poses 3-6 (impact, dizzy, dizzy, dazed). Drawn bottom-centre anchored (feet on the second-to-last row), each texel lpPerTexelX × lpPerTexelY lp, rounded to whole device pixels"
+        }
+      },
+      "biel": {
+        "normal": {
+          "path": "pixel-adventure/Main Characters/biel/normal.png",
+          "width": 1024,
+          "height": 1024,
+          "type": "image",
+          "bounds": {
+            "x": 320,
+            "y": 128,
+            "w": 400,
+            "h": 848
+          },
+          "note": "Transparent background; bounds is the visible character"
+        },
+        "moves": {
+          "path": "pixel-adventure/Main Characters/biel/moves.png",
+          "width": 1344,
+          "height": 756,
+          "type": "frames",
+          "frames": [
+            {
+              "x": 28,
+              "y": 298,
+              "w": 116,
+              "h": 245
+            },
+            {
+              "x": 183,
+              "y": 283,
+              "w": 132,
+              "h": 253
+            },
+            {
+              "x": 346,
+              "y": 247,
+              "w": 142,
+              "h": 253
+            },
+            {
+              "x": 511,
+              "y": 217,
+              "w": 153,
+              "h": 252
+            },
+            {
+              "x": 677,
+              "y": 225,
+              "w": 150,
+              "h": 249
+            },
+            {
+              "x": 842,
+              "y": 255,
+              "w": 149,
+              "h": 232
+            },
+            {
+              "x": 1011,
+              "y": 292,
+              "w": 157,
+              "h": 227
+            },
+            {
+              "x": 1181,
+              "y": 305,
+              "w": 141,
+              "h": 238
+            }
+          ],
+          "note": "8 hand-placed poses on a transparent sheet, not an even grid; boxes measured from the alpha channel. Poses differ in size: anchor each frame by its bottom-center when drawing"
+        },
+        "crashing": {
+          "path": "pixel-adventure/Main Characters/biel/crashing.png",
+          "width": 1344,
+          "height": 756,
+          "type": "frames",
+          "frames": [
+            {
+              "x": 24,
+              "y": 278,
+              "w": 220,
+              "h": 197
+            },
+            {
+              "x": 252,
+              "y": 286,
+              "w": 207,
+              "h": 194
+            },
+            {
+              "x": 474,
+              "y": 264,
+              "w": 178,
+              "h": 268
+            },
+            {
+              "x": 676,
+              "y": 242,
+              "w": 178,
+              "h": 280
+            },
+            {
+              "x": 908,
+              "y": 325,
+              "w": 164,
+              "h": 221
+            },
+            {
+              "x": 1127,
+              "y": 306,
+              "w": 157,
+              "h": 241
+            }
+          ],
+          "note": "6 crash poses, transparent PNG: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling, 5 dizzy, 6 sitting dazed (with stars). Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel"
+        },
+        "custom": true,
+        "sprites": {
+          "idle": {
+            "path": "pixel-adventure/Main Characters/biel/game/Idle (64x64).png",
+            "width": 64,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 1,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "doubleJump": {
+            "path": "pixel-adventure/Main Characters/biel/game/Double Jump (64x64).png",
+            "width": 128,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 2,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "jump": {
+            "path": "pixel-adventure/Main Characters/biel/game/Jump (64x64).png",
+            "width": 64,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 1,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "fall": {
+            "path": "pixel-adventure/Main Characters/biel/game/Fall (64x64).png",
+            "width": 64,
+            "height": 64,
+            "frameWidth": 64,
+            "frameHeight": 64,
+            "type": "animation",
+            "frames": 1,
+            "lpPerTexelX": 1,
+            "lpPerTexelY": 1
+          },
+          "crash": {
+            "path": "pixel-adventure/Main Characters/biel/game/Crash (41x87).png",
+            "width": 164,
+            "height": 87,
+            "frameWidth": 41,
+            "frameHeight": 87,
+            "type": "animation",
+            "frames": 4,
+            "lpPerTexelX": 1.0032,
+            "lpPerTexelY": 0.7074
+          },
+          "note": "Generated by tools/make_custom_sprites.mjs: one texel per source art pixel, sampled on the detected grid. idle = normal only, doubleJump = poses 3-4, jump = 4, fall = 5, crash = crash poses 3-6 (impact, dizzy, dizzy, dazed). Drawn bottom-centre anchored (feet on the second-to-last row), each texel lpPerTexelX × lpPerTexelY lp, rounded to whole device pixels"
+        }
+      },
+      "desappearing": {
+        "path": "pixel-adventure/Main Characters/Desappearing (96x96).png",
+        "width": 672,
+        "height": 96,
+        "frameWidth": 96,
+        "frameHeight": 96,
+        "type": "animation",
+        "frames": 7
+      },
+      "maskDude": {
+        "doubleJump": {
+          "path": "pixel-adventure/Main Characters/Mask Dude/Double Jump (32x32).png",
+          "width": 192,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 6
+        },
+        "fall": {
+          "path": "pixel-adventure/Main Characters/Mask Dude/Fall (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "hit": {
+          "path": "pixel-adventure/Main Characters/Mask Dude/Hit (32x32).png",
+          "width": 224,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 7
+        },
+        "idle": {
+          "path": "pixel-adventure/Main Characters/Mask Dude/Idle (32x32).png",
+          "width": 352,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 11
+        },
+        "jump": {
+          "path": "pixel-adventure/Main Characters/Mask Dude/Jump (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "run": {
+          "path": "pixel-adventure/Main Characters/Mask Dude/Run (32x32).png",
+          "width": 384,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 12
+        },
+        "wallJump": {
+          "path": "pixel-adventure/Main Characters/Mask Dude/Wall Jump (32x32).png",
+          "width": 160,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 5
+        }
+      },
+      "ninjaFrog": {
+        "doubleJump": {
+          "path": "pixel-adventure/Main Characters/Ninja Frog/Double Jump (32x32).png",
+          "width": 192,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 6
+        },
+        "fall": {
+          "path": "pixel-adventure/Main Characters/Ninja Frog/Fall (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "hit": {
+          "path": "pixel-adventure/Main Characters/Ninja Frog/Hit (32x32).png",
+          "width": 224,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 7
+        },
+        "idle": {
+          "path": "pixel-adventure/Main Characters/Ninja Frog/Idle (32x32).png",
+          "width": 352,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 11
+        },
+        "jump": {
+          "path": "pixel-adventure/Main Characters/Ninja Frog/Jump (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "run": {
+          "path": "pixel-adventure/Main Characters/Ninja Frog/Run (32x32).png",
+          "width": 384,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 12
+        },
+        "wallJump": {
+          "path": "pixel-adventure/Main Characters/Ninja Frog/Wall Jump (32x32).png",
+          "width": 160,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 5
+        }
+      },
+      "pinkMan": {
+        "doubleJump": {
+          "path": "pixel-adventure/Main Characters/Pink Man/Double Jump (32x32).png",
+          "width": 192,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 6
+        },
+        "fall": {
+          "path": "pixel-adventure/Main Characters/Pink Man/Fall (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "hit": {
+          "path": "pixel-adventure/Main Characters/Pink Man/Hit (32x32).png",
+          "width": 224,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 7
+        },
+        "idle": {
+          "path": "pixel-adventure/Main Characters/Pink Man/Idle (32x32).png",
+          "width": 352,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 11
+        },
+        "jump": {
+          "path": "pixel-adventure/Main Characters/Pink Man/Jump (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "run": {
+          "path": "pixel-adventure/Main Characters/Pink Man/Run (32x32).png",
+          "width": 384,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 12
+        },
+        "wallJump": {
+          "path": "pixel-adventure/Main Characters/Pink Man/Wall Jump (32x32).png",
+          "width": 160,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 5
+        }
+      },
+      "virtualGuy": {
+        "doubleJump": {
+          "path": "pixel-adventure/Main Characters/Virtual Guy/Double Jump (32x32).png",
+          "width": 192,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 6
+        },
+        "fall": {
+          "path": "pixel-adventure/Main Characters/Virtual Guy/Fall (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "hit": {
+          "path": "pixel-adventure/Main Characters/Virtual Guy/Hit (32x32).png",
+          "width": 224,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 7
+        },
+        "idle": {
+          "path": "pixel-adventure/Main Characters/Virtual Guy/Idle (32x32).png",
+          "width": 352,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 11
+        },
+        "jump": {
+          "path": "pixel-adventure/Main Characters/Virtual Guy/Jump (32x32).png",
+          "width": 32,
+          "height": 32,
+          "type": "image"
+        },
+        "run": {
+          "path": "pixel-adventure/Main Characters/Virtual Guy/Run (32x32).png",
+          "width": 384,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 12
+        },
+        "wallJump": {
+          "path": "pixel-adventure/Main Characters/Virtual Guy/Wall Jump (32x32).png",
+          "width": 160,
+          "height": 32,
+          "frameWidth": 32,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 5
+        }
+      }
+    },
+    "menu": {
+      "buttons": {
+        "achievements": {
+          "path": "pixel-adventure/Menu/Buttons/Achievements.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "back": {
+          "path": "pixel-adventure/Menu/Buttons/Back.png",
+          "width": 15,
+          "height": 16,
+          "type": "image"
+        },
+        "close": {
+          "path": "pixel-adventure/Menu/Buttons/Close.png",
+          "width": 15,
+          "height": 16,
+          "type": "image"
+        },
+        "leaderboard": {
+          "path": "pixel-adventure/Menu/Buttons/Leaderboard.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "levels": {
+          "path": "pixel-adventure/Menu/Buttons/Levels.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "next": {
+          "path": "pixel-adventure/Menu/Buttons/Next.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "play": {
+          "path": "pixel-adventure/Menu/Buttons/Play.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "previous": {
+          "path": "pixel-adventure/Menu/Buttons/Previous.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "restart": {
+          "path": "pixel-adventure/Menu/Buttons/Restart.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "settings": {
+          "path": "pixel-adventure/Menu/Buttons/Settings.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        },
+        "volume": {
+          "path": "pixel-adventure/Menu/Buttons/Volume.png",
+          "width": 21,
+          "height": 22,
+          "type": "image"
+        }
+      },
+      "levels": {
+        "n01": {
+          "path": "pixel-adventure/Menu/Levels/01.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n02": {
+          "path": "pixel-adventure/Menu/Levels/02.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n03": {
+          "path": "pixel-adventure/Menu/Levels/03.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n04": {
+          "path": "pixel-adventure/Menu/Levels/04.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n05": {
+          "path": "pixel-adventure/Menu/Levels/05.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n06": {
+          "path": "pixel-adventure/Menu/Levels/06.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n07": {
+          "path": "pixel-adventure/Menu/Levels/07.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n08": {
+          "path": "pixel-adventure/Menu/Levels/08.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n09": {
+          "path": "pixel-adventure/Menu/Levels/09.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n10": {
+          "path": "pixel-adventure/Menu/Levels/10.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n11": {
+          "path": "pixel-adventure/Menu/Levels/11.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n12": {
+          "path": "pixel-adventure/Menu/Levels/12.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n13": {
+          "path": "pixel-adventure/Menu/Levels/13.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n14": {
+          "path": "pixel-adventure/Menu/Levels/14.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n15": {
+          "path": "pixel-adventure/Menu/Levels/15.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n16": {
+          "path": "pixel-adventure/Menu/Levels/16.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n17": {
+          "path": "pixel-adventure/Menu/Levels/17.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n18": {
+          "path": "pixel-adventure/Menu/Levels/18.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n19": {
+          "path": "pixel-adventure/Menu/Levels/19.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n20": {
+          "path": "pixel-adventure/Menu/Levels/20.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n21": {
+          "path": "pixel-adventure/Menu/Levels/21.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n22": {
+          "path": "pixel-adventure/Menu/Levels/22.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n23": {
+          "path": "pixel-adventure/Menu/Levels/23.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n24": {
+          "path": "pixel-adventure/Menu/Levels/24.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n25": {
+          "path": "pixel-adventure/Menu/Levels/25.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n26": {
+          "path": "pixel-adventure/Menu/Levels/26.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n27": {
+          "path": "pixel-adventure/Menu/Levels/27.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n28": {
+          "path": "pixel-adventure/Menu/Levels/28.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n29": {
+          "path": "pixel-adventure/Menu/Levels/29.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n30": {
+          "path": "pixel-adventure/Menu/Levels/30.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n31": {
+          "path": "pixel-adventure/Menu/Levels/31.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n32": {
+          "path": "pixel-adventure/Menu/Levels/32.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n33": {
+          "path": "pixel-adventure/Menu/Levels/33.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n34": {
+          "path": "pixel-adventure/Menu/Levels/34.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n35": {
+          "path": "pixel-adventure/Menu/Levels/35.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n36": {
+          "path": "pixel-adventure/Menu/Levels/36.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n37": {
+          "path": "pixel-adventure/Menu/Levels/37.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n38": {
+          "path": "pixel-adventure/Menu/Levels/38.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n39": {
+          "path": "pixel-adventure/Menu/Levels/39.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n40": {
+          "path": "pixel-adventure/Menu/Levels/40.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n41": {
+          "path": "pixel-adventure/Menu/Levels/41.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n42": {
+          "path": "pixel-adventure/Menu/Levels/42.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n43": {
+          "path": "pixel-adventure/Menu/Levels/43.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n44": {
+          "path": "pixel-adventure/Menu/Levels/44.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n45": {
+          "path": "pixel-adventure/Menu/Levels/45.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n46": {
+          "path": "pixel-adventure/Menu/Levels/46.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n47": {
+          "path": "pixel-adventure/Menu/Levels/47.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n48": {
+          "path": "pixel-adventure/Menu/Levels/48.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n49": {
+          "path": "pixel-adventure/Menu/Levels/49.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        },
+        "n50": {
+          "path": "pixel-adventure/Menu/Levels/50.png",
+          "width": 19,
+          "height": 17,
+          "type": "image"
+        }
+      },
+      "text": {
+        "textBlack": {
+          "path": "pixel-adventure/Menu/Text/Text (Black) (8x10).png",
+          "width": 80,
+          "height": 50,
+          "frameWidth": 8,
+          "frameHeight": 10,
+          "type": "grid",
+          "columns": 10,
+          "rows": 5,
+          "chars": [
+            "ABCDEFGHIJ",
+            "KLMNOPQRST",
+            "UVWXYZ",
+            "0123456789",
+            ".,:?!()+-"
+          ],
+          "note": "Uppercase only. Glyph cell (col, row) for each char is given by 'chars'; accented capitals are in accentsWhite/accentsBlack"
+        },
+        "textWhite": {
+          "path": "pixel-adventure/Menu/Text/Text (White) (8x10).png",
+          "width": 80,
+          "height": 50,
+          "frameWidth": 8,
+          "frameHeight": 10,
+          "type": "grid",
+          "columns": 10,
+          "rows": 5,
+          "chars": [
+            "ABCDEFGHIJ",
+            "KLMNOPQRST",
+            "UVWXYZ",
+            "0123456789",
+            ".,:?!()+-"
+          ],
+          "note": "Uppercase only. Glyph cell (col, row) for each char is given by 'chars'; accented capitals are in accentsWhite/accentsBlack"
+        },
+        "accentsBlack": {
+          "path": "pixel-adventure/Menu/Text/Text Accents (Black) (8x14).png",
+          "width": 96,
+          "height": 14,
+          "frameWidth": 8,
+          "frameHeight": 14,
+          "type": "grid",
+          "columns": 12,
+          "rows": 1,
+          "chars": [
+            "ÁÀÂÃÉÊÍÓÔÕÚÇ"
+          ],
+          "offsetY": -2,
+          "custom": true,
+          "note": "pt-BR accented capitals matching the pack font, generated by tools/make_accent_font.py. Draw at offsetY (-2) relative to where a base 8x10 glyph would go; the accent sits above the line and the cedilla below it"
+        },
+        "accentsWhite": {
+          "path": "pixel-adventure/Menu/Text/Text Accents (White) (8x14).png",
+          "width": 96,
+          "height": 14,
+          "frameWidth": 8,
+          "frameHeight": 14,
+          "type": "grid",
+          "columns": 12,
+          "rows": 1,
+          "chars": [
+            "ÁÀÂÃÉÊÍÓÔÕÚÇ"
+          ],
+          "offsetY": -2,
+          "custom": true,
+          "note": "pt-BR accented capitals matching the pack font, generated by tools/make_accent_font.py. Draw at offsetY (-2) relative to where a base 8x10 glyph would go; the accent sits above the line and the cedilla below it"
+        }
+      }
+    },
+    "other": {
+      "confetti": {
+        "path": "pixel-adventure/Other/Confetti (16x16).png",
+        "width": 96,
+        "height": 16,
+        "frameWidth": 16,
+        "frameHeight": 16,
+        "type": "animation",
+        "frames": 6
+      },
+      "dustParticle": {
+        "path": "pixel-adventure/Other/Dust Particle.png",
+        "width": 16,
+        "height": 16,
+        "type": "image"
+      },
+      "shadow": {
+        "path": "pixel-adventure/Other/Shadow.png",
+        "width": 16,
+        "height": 16,
+        "type": "image"
+      },
+      "transition": {
+        "path": "pixel-adventure/Other/Transition.png",
+        "width": 44,
+        "height": 44,
+        "type": "image"
+      }
+    },
+    "terrain": {
+      "terrain": {
+        "path": "pixel-adventure/Terrain/Terrain (16x16).png",
+        "width": 352,
+        "height": 176,
+        "frameWidth": 16,
+        "frameHeight": 16,
+        "type": "grid",
+        "columns": 22,
+        "rows": 11
+      }
+    },
+    "traps": {
+      "arrow": {
+        "hit": {
+          "path": "pixel-adventure/Traps/Arrow/Hit (18x18).png",
+          "width": 72,
+          "height": 18,
+          "frameWidth": 18,
+          "frameHeight": 18,
+          "type": "animation",
+          "frames": 4
+        },
+        "idle": {
+          "path": "pixel-adventure/Traps/Arrow/Idle (18x18).png",
+          "width": 180,
+          "height": 18,
+          "frameWidth": 18,
+          "frameHeight": 18,
+          "type": "animation",
+          "frames": 10
+        }
+      },
+      "blocks": {
+        "hitside": {
+          "path": "pixel-adventure/Traps/Blocks/HitSide (22x22).png",
+          "width": 66,
+          "height": 22,
+          "frameWidth": 22,
+          "frameHeight": 22,
+          "type": "animation",
+          "frames": 3
+        },
+        "hittop": {
+          "path": "pixel-adventure/Traps/Blocks/HitTop (22x22).png",
+          "width": 66,
+          "height": 22,
+          "frameWidth": 22,
+          "frameHeight": 22,
+          "type": "animation",
+          "frames": 3
+        },
+        "idle": {
+          "path": "pixel-adventure/Traps/Blocks/Idle.png",
+          "width": 22,
+          "height": 22,
+          "type": "image"
+        },
+        "part1": {
+          "path": "pixel-adventure/Traps/Blocks/Part 1 (22x22).png",
+          "width": 66,
+          "height": 22,
+          "frameWidth": 22,
+          "frameHeight": 22,
+          "type": "animation",
+          "frames": 3
+        },
+        "part2": {
+          "path": "pixel-adventure/Traps/Blocks/Part 2 (22x22).png",
+          "width": 66,
+          "height": 22,
+          "frameWidth": 22,
+          "frameHeight": 22,
+          "type": "animation",
+          "frames": 3
+        }
+      },
+      "fallingPlatforms": {
+        "off": {
+          "path": "pixel-adventure/Traps/Falling Platforms/Off.png",
+          "width": 32,
+          "height": 10,
+          "type": "image"
+        },
+        "on": {
+          "path": "pixel-adventure/Traps/Falling Platforms/On (32x10).png",
+          "width": 128,
+          "height": 10,
+          "frameWidth": 32,
+          "frameHeight": 10,
+          "type": "animation",
+          "frames": 4
+        }
+      },
+      "fan": {
+        "off": {
+          "path": "pixel-adventure/Traps/Fan/Off.png",
+          "width": 24,
+          "height": 8,
+          "type": "image"
+        },
+        "on": {
+          "path": "pixel-adventure/Traps/Fan/On (24x8).png",
+          "width": 96,
+          "height": 8,
+          "frameWidth": 24,
+          "frameHeight": 8,
+          "type": "animation",
+          "frames": 4
+        }
+      },
+      "fire": {
+        "hit": {
+          "path": "pixel-adventure/Traps/Fire/Hit (16x32).png",
+          "width": 64,
+          "height": 32,
+          "frameWidth": 16,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 4
+        },
+        "off": {
+          "path": "pixel-adventure/Traps/Fire/Off.png",
+          "width": 16,
+          "height": 32,
+          "type": "image"
+        },
+        "on": {
+          "path": "pixel-adventure/Traps/Fire/On (16x32).png",
+          "width": 48,
+          "height": 32,
+          "frameWidth": 16,
+          "frameHeight": 32,
+          "type": "animation",
+          "frames": 3
+        }
+      },
+      "platforms": {
+        "brownOff": {
+          "path": "pixel-adventure/Traps/Platforms/Brown Off.png",
+          "width": 32,
+          "height": 8,
+          "type": "image"
+        },
+        "brownOn": {
+          "path": "pixel-adventure/Traps/Platforms/Brown On (32x8).png",
+          "width": 256,
+          "height": 8,
+          "frameWidth": 32,
+          "frameHeight": 8,
+          "type": "animation",
+          "frames": 8
+        },
+        "chain": {
+          "path": "pixel-adventure/Traps/Platforms/Chain.png",
+          "width": 8,
+          "height": 8,
+          "type": "image"
+        },
+        "greyOff": {
+          "path": "pixel-adventure/Traps/Platforms/Grey Off.png",
+          "width": 32,
+          "height": 8,
+          "type": "image"
+        },
+        "greyOn": {
+          "path": "pixel-adventure/Traps/Platforms/Grey On (32x8).png",
+          "width": 256,
+          "height": 8,
+          "frameWidth": 32,
+          "frameHeight": 8,
+          "type": "animation",
+          "frames": 8
+        }
+      },
+      "rockHead": {
+        "blink": {
+          "path": "pixel-adventure/Traps/Rock Head/Blink (42x42).png",
+          "width": 168,
+          "height": 42,
+          "frameWidth": 42,
+          "frameHeight": 42,
+          "type": "animation",
+          "frames": 4
+        },
+        "bottomHit": {
+          "path": "pixel-adventure/Traps/Rock Head/Bottom Hit (42x42).png",
+          "width": 168,
+          "height": 42,
+          "frameWidth": 42,
+          "frameHeight": 42,
+          "type": "animation",
+          "frames": 4
+        },
+        "idle": {
+          "path": "pixel-adventure/Traps/Rock Head/Idle.png",
+          "width": 42,
+          "height": 42,
+          "type": "image"
+        },
+        "leftHit": {
+          "path": "pixel-adventure/Traps/Rock Head/Left Hit (42x42).png",
+          "width": 168,
+          "height": 42,
+          "frameWidth": 42,
+          "frameHeight": 42,
+          "type": "animation",
+          "frames": 4
+        },
+        "rightHit": {
+          "path": "pixel-adventure/Traps/Rock Head/Right Hit (42x42).png",
+          "width": 168,
+          "height": 42,
+          "frameWidth": 42,
+          "frameHeight": 42,
+          "type": "animation",
+          "frames": 4
+        },
+        "topHit": {
+          "path": "pixel-adventure/Traps/Rock Head/Top Hit (42x42).png",
+          "width": 168,
+          "height": 42,
+          "frameWidth": 42,
+          "frameHeight": 42,
+          "type": "animation",
+          "frames": 4
+        }
+      },
+      "sandMudIce": {
+        "iceParticle": {
+          "path": "pixel-adventure/Traps/Sand Mud Ice/Ice Particle.png",
+          "width": 16,
+          "height": 16,
+          "type": "image"
+        },
+        "mudParticle": {
+          "path": "pixel-adventure/Traps/Sand Mud Ice/Mud Particle.png",
+          "width": 16,
+          "height": 16,
+          "type": "image"
+        },
+        "sandMudIce": {
+          "path": "pixel-adventure/Traps/Sand Mud Ice/Sand Mud Ice (16x6).png",
+          "width": 176,
+          "height": 80,
+          "frameWidth": 16,
+          "frameHeight": 6,
+          "type": "grid",
+          "columns": 11,
+          "rows": 13
+        },
+        "sandParticle": {
+          "path": "pixel-adventure/Traps/Sand Mud Ice/Sand Particle.png",
+          "width": 16,
+          "height": 16,
+          "type": "image"
+        }
+      },
+      "saw": {
+        "chain": {
+          "path": "pixel-adventure/Traps/Saw/Chain.png",
+          "width": 8,
+          "height": 8,
+          "type": "image"
+        },
+        "off": {
+          "path": "pixel-adventure/Traps/Saw/Off.png",
+          "width": 38,
+          "height": 38,
+          "type": "image"
+        },
+        "on": {
+          "path": "pixel-adventure/Traps/Saw/On (38x38).png",
+          "width": 304,
+          "height": 38,
+          "frameWidth": 38,
+          "frameHeight": 38,
+          "type": "animation",
+          "frames": 8
+        }
+      },
+      "spikeHead": {
+        "blink": {
+          "path": "pixel-adventure/Traps/Spike Head/Blink (54x52).png",
+          "width": 216,
+          "height": 52,
+          "frameWidth": 54,
+          "frameHeight": 52,
+          "type": "animation",
+          "frames": 4
+        },
+        "bottomHit": {
+          "path": "pixel-adventure/Traps/Spike Head/Bottom Hit (54x52).png",
+          "width": 216,
+          "height": 52,
+          "frameWidth": 54,
+          "frameHeight": 52,
+          "type": "animation",
+          "frames": 4
+        },
+        "idle": {
+          "path": "pixel-adventure/Traps/Spike Head/Idle.png",
+          "width": 54,
+          "height": 52,
+          "type": "image"
+        },
+        "leftHit": {
+          "path": "pixel-adventure/Traps/Spike Head/Left Hit (54x52).png",
+          "width": 216,
+          "height": 52,
+          "frameWidth": 54,
+          "frameHeight": 52,
+          "type": "animation",
+          "frames": 4
+        },
+        "rightHit": {
+          "path": "pixel-adventure/Traps/Spike Head/Right Hit (54x52).png",
+          "width": 216,
+          "height": 52,
+          "frameWidth": 54,
+          "frameHeight": 52,
+          "type": "animation",
+          "frames": 4
+        },
+        "topHit": {
+          "path": "pixel-adventure/Traps/Spike Head/Top Hit (54x52).png",
+          "width": 216,
+          "height": 52,
+          "frameWidth": 54,
+          "frameHeight": 52,
+          "type": "animation",
+          "frames": 4
+        }
+      },
+      "spikedBall": {
+        "chain": {
+          "path": "pixel-adventure/Traps/Spiked Ball/Chain.png",
+          "width": 8,
+          "height": 8,
+          "type": "image"
+        },
+        "spikedBall": {
+          "path": "pixel-adventure/Traps/Spiked Ball/Spiked Ball.png",
+          "width": 28,
+          "height": 28,
+          "type": "image"
+        }
+      },
+      "spikes": {
+        "idle": {
+          "path": "pixel-adventure/Traps/Spikes/Idle.png",
+          "width": 16,
+          "height": 16,
+          "type": "image"
+        }
+      },
+      "trampoline": {
+        "idle": {
+          "path": "pixel-adventure/Traps/Trampoline/Idle.png",
+          "width": 28,
+          "height": 28,
+          "type": "image"
+        },
+        "jump": {
+          "path": "pixel-adventure/Traps/Trampoline/Jump (28x28).png",
+          "width": 224,
+          "height": 28,
+          "frameWidth": 28,
+          "frameHeight": 28,
+          "type": "animation",
+          "frames": 8
+        }
+      }
+    },
+    "enemiesPreview": {
+      "path": "pixel-adventure/20 Enemies.png",
+      "width": 630,
+      "height": 500,
+      "type": "image",
+      "note": "Overview sheet of the pack's enemies, not a sliced spritesheet"
+    }
+  }
+}

@@ -1,0 +1,324 @@
+// Builds the game sprite strips for Bia and Biel (GDD §10.3) and the PWA icons.
+// Run with `npm run sprites` (needs the `sharp` dev dependency).
+//
+// The source art is pixel art scaled up (~4.7 source px per art pixel on the moves sheets, 16 on
+// normal.png, ~3.4 on Bia's crash sheet, ~4.7 × 3.3 on Biel's). For each sheet the script:
+//   1. Bia's JPEGs: flood-fills near-white from the edge of each pose box only (white inside her
+//      outline stays), making it transparent. All poses: alpha thresholded at 128.
+//   2. Detects the art-pixel grid (period and origin per axis) from where colours change.
+//   3. Samples one texel per art pixel (the most common colour of each cell's inner half), so
+//      nothing is merged or invented.
+//   4. Anchors move poses bottom-centre in 64 × 64 frames (one texel = one lp in game, ~53 lp
+//      tall) and crash poses bottom-centre in frames of their own size (their texels are drawn at
+//      the grid ratio to the moves sheet, lpPerTexelX/Y, so they match the moves on screen).
+//   5. Writes strips to "Main Characters/<name>/game/" and registers them in assets.json under
+//      mainCharacters.<name>.sprites (idle, doubleJump, jump, fall, crash).
+// Rerunning the script overwrites hand edits to these PNGs.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const assetsDir = path.join(root, 'assets');
+const indexPath = path.join(assetsDir, 'assets.json');
+const index = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+
+const FRAME = 64; // move frame size (texels = lp)
+const WHITE = 245; // flood-fill threshold for Bia's JPEG background
+
+async function loadRGBA(file) {
+  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, w: info.width, h: info.height };
+}
+
+/** Copies a box out of an image into its own RGBA buffer. */
+function crop(img, b) {
+  const out = Buffer.alloc(b.w * b.h * 4);
+  for (let y = 0; y < b.h; y++) {
+    img.data.copy(out, y * b.w * 4, ((b.y + y) * img.w + b.x) * 4, ((b.y + y) * img.w + b.x + b.w) * 4);
+  }
+  return { data: out, w: b.w, h: b.h };
+}
+
+/** Makes near-white pixels connected to the border transparent (4-connected flood fill). */
+function cutWhite(img) {
+  const { data, w, h } = img;
+  const seen = new Uint8Array(w * h);
+  const stack = [];
+  const isWhite = (i) => data[i * 4] >= WHITE && data[i * 4 + 1] >= WHITE && data[i * 4 + 2] >= WHITE;
+  for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
+  while (stack.length) {
+    const i = stack.pop();
+    if (seen[i] || !isWhite(i)) continue;
+    seen[i] = 1;
+    data[i * 4 + 3] = 0;
+    const x = i % w;
+    const y = (i / w) | 0;
+    if (x > 0) stack.push(i - 1);
+    if (x < w - 1) stack.push(i + 1);
+    if (y > 0) stack.push(i - w);
+    if (y < h - 1) stack.push(i + w);
+  }
+  // Soften the JPEG fringe: near-white pixels touching transparency go too.
+  for (let pass = 0; pass < 2; pass++) {
+    const clear = [];
+    for (let i = 0; i < w * h; i++) {
+      if (data[i * 4 + 3] === 0) continue;
+      const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+      if (r < 225 || g < 225 || b < 225) continue;
+      const x = i % w, y = (i / w) | 0;
+      const nb = [x > 0 && i - 1, x < w - 1 && i + 1, y > 0 && i - w, y < h - 1 && i + w];
+      if (nb.some((n) => n !== false && data[n * 4 + 3] === 0)) clear.push(i);
+    }
+    for (const i of clear) data[i * 4 + 3] = 0;
+  }
+  return img;
+}
+
+function threshold(img) {
+  for (let i = 3; i < img.data.length; i += 4) img.data[i] = img.data[i] >= 128 ? 255 : 0;
+  return img;
+}
+
+function bounds(img) {
+  let x0 = img.w, y0 = img.h, x1 = -1, y1 = -1;
+  for (let y = 0; y < img.h; y++) {
+    for (let x = 0; x < img.w; x++) {
+      if (img.data[(y * img.w + x) * 4 + 3]) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+// ---------------------------------------------------------------------------
+// Native-grid ("hd") extraction
+// ---------------------------------------------------------------------------
+
+/** Colour-change counts along one axis, in absolute sheet coordinates, over all boxes. */
+function transitions(img, boxes, axis) {
+  const n = axis === 'x' ? img.w : img.h;
+  const T = new Float64Array(n);
+  const d = img.data;
+  const at = (x, y) => (y * img.w + x) * 4;
+  for (const b of boxes) {
+    for (let y = b.y + (axis === 'y' ? 1 : 0); y < b.y + b.h; y++) {
+      for (let x = b.x + (axis === 'x' ? 1 : 0); x < b.x + b.w; x++) {
+        const i = at(x, y);
+        const k = axis === 'x' ? at(x - 1, y) : at(x, y - 1);
+        const diff = Math.abs(d[i] - d[k]) + Math.abs(d[i + 1] - d[k + 1]) + Math.abs(d[i + 2] - d[k + 2]) + Math.abs(d[i + 3] - d[k + 3]);
+        if (diff > 60) T[axis === 'x' ? x : y]++;
+      }
+    }
+  }
+  return T;
+}
+
+/** Fourier magnitude and phase of the transition positions for each candidate period. */
+function spectrum(T) {
+  const out = [];
+  for (let p = 2.5; p <= 24; p += 0.005) {
+    let re = 0, im = 0, sum = 0;
+    for (let x = 0; x < T.length; x++) {
+      if (!T[x]) continue;
+      const a = (2 * Math.PI * x) / p;
+      re += T[x] * Math.cos(a);
+      im += T[x] * Math.sin(a);
+      sum += T[x];
+    }
+    out.push({ p, mag: sum ? Math.hypot(re, im) / sum : 0, phase: Math.atan2(im, re) });
+  }
+  return out;
+}
+
+/**
+ * Finds the art-pixel grid on each axis: the largest strongly-scoring period (harmonics p/2, p/3
+ * score as high as p) and its origin; cell boundaries sit at origin + k·p. The axes are measured
+ * separately because some sheets have non-square art pixels (Biel's crash sheet is ~4.7 × 3.3).
+ */
+function axisGrid(T) {
+  const sc = spectrum(T);
+  const max = Math.max(...sc.map((s) => s.mag));
+  let best = sc[0];
+  for (const s of sc) if (s.mag >= 0.85 * max) best = s;
+  return { p: best.p, origin: (((best.phase / (2 * Math.PI)) * best.p) % best.p + best.p) % best.p };
+}
+
+function sheetGrid(img, boxes) {
+  return { x: axisGrid(transitions(img, boxes, 'x')), y: axisGrid(transitions(img, boxes, 'y')) };
+}
+
+/** Samples one pixel per art cell inside box: the most common colour of each cell's inner half. */
+function sampleNative(img, box, g) {
+  const kx0 = Math.floor((box.x - g.x.origin) / g.x.p);
+  const kx1 = Math.ceil((box.x + box.w - g.x.origin) / g.x.p);
+  const ky0 = Math.floor((box.y - g.y.origin) / g.y.p);
+  const ky1 = Math.ceil((box.y + box.h - g.y.origin) / g.y.p);
+  const w = kx1 - kx0;
+  const h = ky1 - ky0;
+  const out = { data: Buffer.alloc(w * h * 4), w, h };
+  for (let ky = ky0; ky < ky1; ky++) {
+    for (let kx = kx0; kx < kx1; kx++) {
+      const cx0 = g.x.origin + kx * g.x.p;
+      const cy0 = g.y.origin + ky * g.y.p;
+      // Inner half of the cell avoids resampling blur at the edges.
+      const xa = Math.max(box.x, Math.round(cx0 + g.x.p * 0.25));
+      const xb = Math.min(box.x + box.w, Math.max(xa + 1, Math.round(cx0 + g.x.p * 0.75)));
+      const ya = Math.max(box.y, Math.round(cy0 + g.y.p * 0.25));
+      const yb = Math.min(box.y + box.h, Math.max(ya + 1, Math.round(cy0 + g.y.p * 0.75)));
+      if (xa >= xb || ya >= yb) continue;
+      const counts = new Map();
+      let opaque = 0, total = 0;
+      for (let y = ya; y < yb; y++) {
+        for (let x = xa; x < xb; x++) {
+          total++;
+          const i = (y * img.w + x) * 4;
+          if (img.data[i + 3] < 128) continue;
+          opaque++;
+          const key = ((img.data[i] >> 3) << 10) | ((img.data[i + 1] >> 3) << 5) | (img.data[i + 2] >> 3);
+          const c = counts.get(key);
+          if (c) { c.n++; c.r += img.data[i]; c.g += img.data[i + 1]; c.b += img.data[i + 2]; }
+          else counts.set(key, { n: 1, r: img.data[i], g: img.data[i + 1], b: img.data[i + 2] });
+        }
+      }
+      if (opaque * 2 <= total) continue;
+      let best = null;
+      for (const c of counts.values()) if (!best || c.n > best.n) best = c;
+      const o = ((ky - ky0) * w + (kx - kx0)) * 4;
+      out.data[o] = Math.round(best.r / best.n);
+      out.data[o + 1] = Math.round(best.g / best.n);
+      out.data[o + 2] = Math.round(best.b / best.n);
+      out.data[o + 3] = 255;
+    }
+  }
+  const b = bounds(out);
+  return b ? crop(out, b) : out;
+}
+
+/** Prepares a sheet for native sampling: Bia's JPEG background is cut per pose box first. */
+function prepareSheet(img, boxes, jpeg) {
+  if (!jpeg) return threshold(img);
+  const copy = { data: Buffer.from(img.data), w: img.w, h: img.h };
+  for (const b of boxes) {
+    const p = cutWhite(crop(img, b));
+    for (let y = 0; y < b.h; y++) p.data.copy(copy.data, ((b.y + y) * img.w + b.x) * 4, y * b.w * 4, (y + 1) * b.w * 4);
+  }
+  return threshold(copy);
+}
+
+/** Pastes poses bottom-centre into frames of one size (default: the largest pose + 2). */
+function frames(poses, size) {
+  const fw = size?.w ?? Math.max(...poses.map((p) => p.w)) + 2;
+  const fh = size?.h ?? Math.max(...poses.map((p) => p.h)) + 2;
+  return poses.map((p) => {
+    if (p.w > fw || p.h + 1 > fh) throw new Error(`pose ${p.w}x${p.h} does not fit ${fw}x${fh}`);
+    const out = { data: Buffer.alloc(fw * fh * 4), w: fw, h: fh };
+    const dx = Math.floor((fw - p.w) / 2);
+    const dy = fh - 1 - p.h; // one empty row under the feet
+    for (let y = 0; y < p.h; y++) p.data.copy(out.data, ((y + dy) * fw + dx) * 4, y * p.w * 4, (y + 1) * p.w * 4);
+    return out;
+  });
+}
+
+async function writeStrip(list, file) {
+  const { w, h } = list[0];
+  const strip = Buffer.alloc(w * list.length * h * 4);
+  list.forEach((f, k) => {
+    for (let y = 0; y < h; y++) f.data.copy(strip, (y * w * list.length + k * w) * 4, y * w * 4, (y + 1) * w * 4);
+  });
+  await sharp(strip, { raw: { width: w * list.length, height: h, channels: 4 } }).png().toFile(file);
+}
+
+/** Native poses of one character: { idle normal pose, moves, crash, grids }. */
+async function nativePoses(node) {
+  const load = (e) => loadRGBA(path.join(assetsDir, e.path));
+  const jpeg = (e) => /\.jpe?g$/i.test(e.path);
+  const nb = node.normal.bounds ?? { x: 0, y: 0, w: node.normal.width, h: node.normal.height };
+  const movesImg = prepareSheet(await load(node.moves), node.moves.frames, jpeg(node.moves));
+  const crashImg = prepareSheet(await load(node.crashing), node.crashing.frames, false);
+  const normalImg = prepareSheet(await load(node.normal), [nb], jpeg(node.normal));
+  const gMoves = sheetGrid(movesImg, node.moves.frames);
+  const gCrash = sheetGrid(crashImg, node.crashing.frames);
+  const gNormal = sheetGrid(normalImg, [nb]);
+  return {
+    moves: node.moves.frames.map((b) => sampleNative(movesImg, b, gMoves)),
+    crash: node.crashing.frames.map((b) => sampleNative(crashImg, b, gCrash)),
+    normal: sampleNative(normalImg, nb, gNormal),
+    gMoves, gCrash, gNormal,
+  };
+}
+
+async function buildCharacter(name) {
+  const node = index.images.mainCharacters[name];
+  const out = path.join(assetsDir, path.dirname(node.moves.path), 'game');
+  const rel = (f) => path.relative(assetsDir, path.join(out, f)).split(path.sep).join('/');
+  const { moves, crash, normal, gMoves, gCrash, gNormal } = await nativePoses(node);
+
+  // Move texels are 1 lp. normal.png has the same art-pixel size. The crash sheet shares the moves
+  // sheet's canvas, so its texels are scaled by the grid ratio on each axis to match on screen.
+  const lpMoves = [1, 1];
+  const lpCrash = [gCrash.x.p / gMoves.x.p, gCrash.y.p / gMoves.y.p];
+  const mv = frames([moves[0], normal, moves[2], moves[3], moves[4]], { w: FRAME, h: FRAME });
+  const cr = frames([crash[2], crash[3], crash[4], crash[5]]);
+  const strips = {
+    // Idle is normal.png alone: it is a cleaner, higher-detail drawing than moves pose 1.
+    idle: [`Idle (${FRAME}x${FRAME}).png`, [mv[1]], lpMoves],
+    doubleJump: [`Double Jump (${FRAME}x${FRAME}).png`, [mv[2], mv[3]], lpMoves],
+    jump: [`Jump (${FRAME}x${FRAME}).png`, [mv[3]], lpMoves],
+    fall: [`Fall (${FRAME}x${FRAME}).png`, [mv[4]], lpMoves],
+    crash: [`Crash (${cr[0].w}x${cr[0].h}).png`, cr, lpCrash],
+  };
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.mkdirSync(out, { recursive: true });
+  delete node.hd;
+  node.sprites = {};
+  for (const [key, [file, list, [kx, ky]]] of Object.entries(strips)) {
+    await writeStrip(list, path.join(out, file));
+    const { w, h } = list[0];
+    node.sprites[key] = {
+      path: rel(file), width: w * list.length, height: h, frameWidth: w, frameHeight: h,
+      type: 'animation', frames: list.length,
+      lpPerTexelX: Number(kx.toFixed(4)), lpPerTexelY: Number(ky.toFixed(4)),
+    };
+  }
+  node.sprites.note = 'Generated by tools/make_custom_sprites.mjs: one texel per source art pixel, sampled on the detected grid. idle = normal only, doubleJump = poses 3-4, jump = 4, fall = 5, crash = crash poses 3-6 (impact, dizzy, dizzy, dazed). Drawn bottom-centre anchored (feet on the second-to-last row), each texel lpPerTexelX × lpPerTexelY lp, rounded to whole device pixels';
+  const f = (g) => `${g.x.p.toFixed(2)}×${g.y.p.toFixed(2)}`;
+  console.log(`${name}: grids moves ${f(gMoves)}, crash ${f(gCrash)}, normal ${f(gNormal)}; poses ${moves.map((m) => m.w + 'x' + m.h).join(' ')} → ${out}`);
+  return normal;
+}
+
+/** PWA icons: Bia and Biel's idle poses side by side on the sky colour, integer-scaled. */
+async function buildIcons(poses) {
+  const gap = 2;
+  const w = poses.reduce((n, p) => n + p.w, 0) + gap * (poses.length - 1);
+  const h = Math.max(...poses.map((p) => p.h));
+  const art = Buffer.alloc(w * h * 4);
+  let x0 = 0;
+  for (const p of poses) {
+    for (let y = 0; y < p.h; y++) p.data.copy(art, ((y + h - p.h) * w + x0) * 4, y * p.w * 4, (y + 1) * p.w * 4);
+    x0 += p.w + gap;
+  }
+  const dir = path.join(assetsDir, 'icons');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [size, file] of [[192, 'icon-192.png'], [512, 'icon-512.png'], [180, 'apple-touch-icon.png']]) {
+    const k = Math.max(1, Math.floor((size * 0.78) / Math.max(w, h)));
+    const sprite = await sharp(art, { raw: { width: w, height: h, channels: 4 } })
+      .resize(w * k, h * k, { kernel: 'nearest' }).png().toBuffer();
+    await sharp({ create: { width: size, height: size, channels: 4, background: '#4FA8E8' } })
+      .composite([{ input: sprite, left: Math.floor((size - w * k) / 2), top: Math.floor((size - h * k) / 2) }])
+      .png().toFile(path.join(dir, file));
+  }
+  console.log(`icons → ${dir}`);
+}
+
+const bia = await buildCharacter('bia');
+const biel = await buildCharacter('biel');
+await buildIcons([bia, biel]);
+fs.writeFileSync(indexPath, JSON.stringify(index, null, 2) + '\n');
+console.log('assets.json updated');
