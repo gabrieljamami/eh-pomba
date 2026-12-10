@@ -40,10 +40,10 @@ describe('server clock', () => {
 
 describe('race', () => {
   const racers = [
-    { id: 'p1', name: 'ANA', characterId: 'bia', ready: true, host: true, alive: true, racing: true },
-    { id: 'p2', name: 'BETO', characterId: 'biel', ready: true, host: false, alive: true, racing: true },
+    { id: 'p1', name: 'ANA', characterId: 'bia', ready: true, host: true, alive: true, racing: true, mic: false },
+    { id: 'p2', name: 'BETO', characterId: 'biel', ready: true, host: false, alive: true, racing: true, mic: false },
   ];
-  const three = [...racers, { id: 'p3', name: 'CAIO', characterId: 'bia', ready: true, host: false, alive: true, racing: true }];
+  const three = [...racers, { id: 'p3', name: 'CAIO', characterId: 'bia', ready: true, host: false, alive: true, racing: true, mic: false }];
 
   it('follows the shared clock, not frames, and spectates after death', () => {
     const race = new MpRace(42, 1000, racers, 'p1');
@@ -113,7 +113,7 @@ describe('race', () => {
 
   it('lists the players waiting for the next round after the racers', () => {
     const race = new MpRace(42, 0, racers, 'p1');
-    race.setRoom([...racers, { id: 'p4', name: 'DUDA', characterId: 'bia', ready: false, host: false, alive: false, racing: false }]);
+    race.setRoom([...racers, { id: 'p4', name: 'DUDA', characterId: 'bia', ready: false, host: false, alive: false, racing: false, mic: false }]);
     expect(race.names().map((n) => `${n.name}:${n.state}`)).toEqual(['ANA:alive', 'BETO:alive', 'DUDA:waiting']);
   });
 });

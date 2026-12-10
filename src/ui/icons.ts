@@ -15,6 +15,7 @@ const PALETTE: Record<string, string> = {
   b: '#4FA8E8', // sky
   p: '#F2B896', // skin
   P: '#D9906B', // skin shade
+  n: '#211F30', // the pack buttons' outline
 };
 
 export const ICONS = {
@@ -119,6 +120,99 @@ export const ICONS = {
     '.#g#g#...',
     '..#g#....',
     '...#.....',
+  ],
+  /** Change character (multiplayer results), drawn like the pack's 15 × 16 Back button. */
+  person: [
+    '...............',
+    '...nnnnnnnnn...',
+    '..nwwwwwwwwwn..',
+    '.nwwwwnnnwwwwn.',
+    '.nwwwnnnnnwwwn.',
+    '.nwwwnnnnnwwwn.',
+    '.nwwwwnnnwwwwn.',
+    '.nwwwwwwwwwwwn.',
+    '.nwwnnnnnnnwwn.',
+    '.nwnnnnnnnnnwn.',
+    '.nwnnnnnnnnnwn.',
+    '.nwwwwwwwwwwwn.',
+    '.nnwwwwwwwwwnn.',
+    '.nnnnnnnnnnnnn.',
+    '..nnnnnnnnnnn..',
+    '...............',
+  ],
+  /** Voice chat: the mic is muted (tap to talk), like the pack's 21 × 22 buttons. */
+  micOff: [
+    '.....................',
+    '...nnnnnnnnnnnnnnn...',
+    '..nwwwwwwwwwwwwwwwn..',
+    '.nwwwwwwwwwwwwwwwwwn.',
+    '.nwwrrwwwnnnwwwwwwwn.',
+    '.nwwwrrwnnnnnwwwwwwn.',
+    '.nwwwwrrnnnnnwwwwwwn.',
+    '.nwwwwwrrnnnnwwwwwwn.',
+    '.nwwwwnwrrnnnwnwwwwn.',
+    '.nwwwwnwnrrnnwnwwwwn.',
+    '.nwwwwnwwnrrwwnwwwwn.',
+    '.nwwwwwnwwwrrnwwwwwn.',
+    '.nwwwwwwnnnnrrwwwwwn.',
+    '.nwwwwwwwwnwwrrwwwwn.',
+    '.nwwwwwwwwnwwwrrwwwn.',
+    '.nwwwwwnnnnnnnwrrwwn.',
+    '.nwwwwwwwwwwwwwwrrwn.',
+    '.nwwwwwwwwwwwwwwwwwn.',
+    '.nnwwwwwwwwwwwwwwwnn.',
+    '.nnnnnnnnnnnnnnnnnnn.',
+    '..nnnnnnnnnnnnnnnnn..',
+    '.....................',
+  ],
+  /** Voice chat: the mic is live (tap to mute). */
+  micOn: [
+    '.....................',
+    '...nnnnnnnnnnnnnnn...',
+    '..ngggggggggggggggn..',
+    '.ngggggggggggggggggn.',
+    '.ngggggggwwwgggggggn.',
+    '.nggggggwwwwwggggggn.',
+    '.nggggggwwwwwggggggn.',
+    '.nggggggwwwwwggggggn.',
+    '.nggggwgwwwwwgwggggn.',
+    '.nggggwgwwwwwgwggggn.',
+    '.nggggwggwwwggwggggn.',
+    '.ngggggwgggggwgggggn.',
+    '.nggggggwwwwwggggggn.',
+    '.nggggggggwggggggggn.',
+    '.nggggggggwggggggggn.',
+    '.ngggggwwwwwwwgggggn.',
+    '.ngggggggggggggggggn.',
+    '.ngggggggggggggggggn.',
+    '.nngggggggggggggggnn.',
+    '.nnnnnnnnnnnnnnnnnnn.',
+    '..nnnnnnnnnnnnnnnnn..',
+    '.....................',
+  ],
+  /** Voice chat: this player's mic is live (player lists). */
+  micSmall: [
+    '.#####.',
+    '.#www#.',
+    '##www##',
+    '#wwwww#',
+    '##www##',
+    '.##w##.',
+    '.#www#.',
+    '.#####.',
+  ],
+  /** Invite: share the room link (on the CONVIDAR button). */
+  share: [
+    '...###...',
+    '..##w##..',
+    '.##www##.',
+    '.#w#w#w#.',
+    '####w####',
+    '#ww#w#ww#',
+    '#w#####w#',
+    '#w#####w#',
+    '#wwwwwww#',
+    '#########',
   ],
 } as const;
 

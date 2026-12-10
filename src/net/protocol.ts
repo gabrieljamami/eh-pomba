@@ -20,6 +20,11 @@ export const CHAT_KEEP = 30;
 /** At most CHAT_BURST messages per CHAT_WINDOW_MS per player. */
 export const CHAT_BURST = 2;
 export const CHAT_WINDOW_MS = 1000;
+/** Voice signalling (WebRTC offers, answers, ICE candidates): at most RTC_BURST per RTC_WINDOW_MS per player. */
+export const RTC_BURST = 300;
+export const RTC_WINDOW_MS = 10_000;
+/** The largest signal relayed (JSON length). */
+export const RTC_MAX = 16_000;
 
 export type Phase = 'lobby' | 'racing' | 'results';
 
@@ -34,7 +39,14 @@ export interface PlayerInfo {
   alive: boolean;
   /** In the current race (false: joined mid-race or sat it out; plays the next round). */
   racing: boolean;
+  /** Voice chat: the microphone is live. */
+  mic: boolean;
 }
+
+/** One WebRTC signalling message for voice chat, relayed as-is between two players. */
+export type RtcSignal =
+  | { sdp: { type: 'offer' | 'answer'; sdp: string } }
+  | { ice: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null; usernameFragment?: string | null } | null };
 
 export interface RoomInfo {
   code: string;
@@ -86,7 +98,9 @@ export type ClientMsg =
   | { t: 'start' }
   | { t: 'state'; tick: number; y: number; vy: number; alive: boolean; score: number }
   | { t: 'died'; tick: number; score: number }
-  | { t: 'ping'; t0: number };
+  | { t: 'ping'; t0: number }
+  | { t: 'mic'; on: boolean }
+  | { t: 'rtc'; to: string; data: RtcSignal };
 
 export type ServerMsg =
   | { t: 'welcome'; you: string; room: RoomInfo; chat: ChatMsg[]; race?: RaceStart; ranking?: RankEntry[] }
@@ -96,7 +110,8 @@ export type ServerMsg =
   | { t: 'states'; list: RemoteState[] }
   | { t: 'results'; ranking: RankEntry[] }
   | { t: 'error'; code: ErrorCode }
-  | { t: 'pong'; t0: number; now: number };
+  | { t: 'pong'; t0: number; now: number }
+  | { t: 'rtc'; from: string; data: RtcSignal };
 
 /** WebSocket close code the server uses after an error message (4000–4999 are app codes). */
 export const CLOSE_ERROR = 4000;
@@ -131,9 +146,31 @@ export function parseClientMsg(raw: unknown): ClientMsg | null {
       return num(m.tick) && num(m.score) ? m : null;
     case 'ping':
       return num(m.t0) ? m : null;
+    case 'mic':
+      return typeof m.on === 'boolean' ? m : null;
+    case 'rtc':
+      return str(m.to, 32) && isRtcSignal(m.data) ? m : null;
     default:
       return null;
   }
+}
+
+/** Shape and size check of a voice signal. */
+export function isRtcSignal(d: any): d is RtcSignal {
+  if (!d || typeof d !== 'object') return false;
+  let len: number;
+  try {
+    len = JSON.stringify(d).length;
+  } catch {
+    return false;
+  }
+  if (len > RTC_MAX) return false;
+  if ('sdp' in d) {
+    const s = d.sdp;
+    return !!s && (s.type === 'offer' || s.type === 'answer') && typeof s.sdp === 'string';
+  }
+  if ('ice' in d) return d.ice === null || (typeof d.ice === 'object' && typeof d.ice.candidate === 'string');
+  return false;
 }
 
 /** Character ids are short lowercase slugs (the server doesn't know the roster). */

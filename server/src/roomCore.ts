@@ -9,12 +9,13 @@
  * SILENCE_MS. Players can join mid-race: they watch and play the next round. When nobody is
  * alive: ranking by death tick (last to die wins) and the results phase, where players vote to
  * play again. The next race starts when everyone voted, or AGAIN_WAIT_MS after the first vote
- * with the voters only (at least MIN_PLAYERS_TO_START); the others watch it.
+ * with the voters only (at least MIN_PLAYERS_TO_START); the others watch it. Voice chat: each
+ * player's mic flag is in the room info, and WebRTC signals are relayed between two players.
  */
 import { TICK_MS } from '../../src/config';
 import {
   AGAIN_WAIT_MS, CHAT_BURST, CHAT_KEEP, CHAT_WINDOW_MS, CLOSE_ERROR, COUNTDOWN_MS, isCharacterId, MAX_PLAYERS,
-  MIN_PLAYERS_TO_START, SILENCE_MS, START_MARGIN_MS,
+  MIN_PLAYERS_TO_START, RTC_BURST, RTC_WINDOW_MS, SILENCE_MS, START_MARGIN_MS,
   type ChatMsg, type ClientMsg, type ErrorCode, type Phase, type PlayerInfo, type RankEntry,
   type RemoteState, type RoomInfo, type ServerMsg,
 } from '../../src/net/protocol';
@@ -33,6 +34,9 @@ interface Player {
   characterId: string;
   ready: boolean;
   chatTimes: number[];
+  /** Voice chat: the microphone is live. */
+  mic: boolean;
+  rtcTimes: number[];
 }
 
 interface Racer {
@@ -90,6 +94,7 @@ export class RoomCore {
         id: p.id, name: p.name, characterId: p.characterId, ready: p.ready, host: i === 0,
         alive: racing ? (this.racers.get(p.id)?.alive ?? false) : true,
         racing: racing ? this.racers.has(p.id) : true,
+        mic: p.mic,
       })),
       againAt: this.phase === 'results' ? this.againAt : null,
     };
@@ -129,7 +134,7 @@ export class RoomCore {
     const old = this.players.find((p) => p.clientId === msg.clientId);
     if (old) {
       old.conn.close(1000, 'replaced');
-      Object.assign(old, { conn, name, characterId: msg.characterId, ready: false });
+      Object.assign(old, { conn, name, characterId: msg.characterId, ready: false, mic: false });
       if (this.phase === 'racing') this.kill(old.id, null);
       this.welcome(conn, old.id);
       this.broadcastRoom();
@@ -139,6 +144,7 @@ export class RoomCore {
     if (this.players.length >= MAX_PLAYERS) return this.reject(conn, 'FULL');
     const p: Player = {
       id: `p${this.nextId++}`, clientId: msg.clientId, conn, name, characterId: msg.characterId, ready: false, chatTimes: [],
+      mic: false, rtcTimes: [],
     };
     this.players.push(p);
     this.welcome(conn, p.id);
@@ -170,7 +176,8 @@ export class RoomCore {
     const now = this.now();
     switch (msg.t) {
       case 'character':
-        if (this.phase === 'lobby' && isCharacterId(msg.characterId)) {
+        // In the lobby, and on the results screen for the next race (a race keeps its racers' characters).
+        if (this.phase !== 'racing' && isCharacterId(msg.characterId) && p.characterId !== msg.characterId) {
           p.characterId = msg.characterId;
           this.broadcastRoom();
         }
@@ -229,6 +236,22 @@ export class RoomCore {
       case 'ping':
         p.conn.send({ t: 'pong', t0: msg.t0, now });
         break;
+      case 'mic':
+        if (p.mic !== msg.on) {
+          p.mic = msg.on;
+          this.broadcastRoom();
+        }
+        break;
+      case 'rtc': {
+        // Voice signalling, relayed to one other player in the room (rate-limited).
+        const to = this.find(msg.to);
+        if (!to || to === p) break;
+        p.rtcTimes = p.rtcTimes.filter((t) => now - t < RTC_WINDOW_MS);
+        if (p.rtcTimes.length >= RTC_BURST) break;
+        p.rtcTimes.push(now);
+        to.conn.send({ t: 'rtc', from: p.id, data: msg.data });
+        break;
+      }
       case 'hello':
         break;
     }

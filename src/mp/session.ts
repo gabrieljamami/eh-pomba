@@ -2,12 +2,13 @@
  * The client side of being in a room: the connection, the lobby (players, chat), the race
  * start, the results and the play-again vote. The game state machine (fsm.ts) reads it and
  * reacts to its events. Joining mid-race delivers the race as a 'start' once the server clock
- * is synced (the start time is in server time).
+ * is synced (the start time is in server time). It also owns the voice chat (net/voice.ts).
  */
 import { clientId, createRoom, RoomClient, type CloseReason } from '../net/client';
 import {
   MIN_PLAYERS_TO_START, type ChatMsg, type PlayerInfo, type RaceStart, type RankEntry, type RemoteState, type RoomInfo,
 } from '../net/protocol';
+import { VoiceMesh, type MicResult } from '../net/voice';
 
 export type SessionEvent =
   | { type: 'welcome' }
@@ -16,7 +17,8 @@ export type SessionEvent =
   | { type: 'start'; seed: number; startAtLocal: number; racers: PlayerInfo[]; spectator: boolean }
   | { type: 'states'; list: RemoteState[] }
   | { type: 'results'; ranking: RankEntry[] }
-  | { type: 'closed'; reason: CloseReason };
+  | { type: 'closed'; reason: CloseReason }
+  | { type: 'mic' };
 
 export class MpSession {
   myId = '';
@@ -24,6 +26,9 @@ export class MpSession {
   chat: ChatMsg[] = [];
   ranking: RankEntry[] | null = null;
   onEvent: (e: SessionEvent) => void = () => {};
+  /** Voice chat, from the welcome on. */
+  voice: VoiceMesh | null = null;
+  private voiceMuted = false;
   private client: RoomClient;
   /** A race joined mid-way, held until the clock is synced. */
   private heldRace: RaceStart | null = null;
@@ -31,7 +36,10 @@ export class MpSession {
 
   private constructor(readonly code: string, name: string, characterId: string) {
     this.client = new RoomClient(code, { t: 'hello', clientId: clientId(), name, characterId });
-    this.client.onClose = (reason) => this.onEvent({ type: 'closed', reason });
+    this.client.onClose = (reason) => {
+      this.voice?.close();
+      this.onEvent({ type: 'closed', reason });
+    };
     this.client.onMessage = (m) => {
       switch (m.t) {
         case 'welcome':
@@ -39,11 +47,20 @@ export class MpSession {
           this.room = m.room;
           this.chat = [...m.chat];
           this.ranking = m.ranking ?? null;
+          this.voice?.close();
+          this.voice = new VoiceMesh(m.you, (to, data) => this.client.send({ t: 'rtc', to, data }));
+          this.voice.setOutputMuted(this.voiceMuted);
+          this.voice.onMicLost = () => {
+            this.client.send({ t: 'mic', on: false });
+            this.onEvent({ type: 'mic' });
+          };
+          this.voice.sync(m.room.players);
           this.onEvent({ type: 'welcome' });
           if (m.race) this.holdRace(m.race);
           break;
         case 'room':
           this.room = m.room;
+          this.voice?.sync(m.room.players);
           this.onEvent({ type: 'room' });
           break;
         case 'chat':
@@ -62,6 +79,9 @@ export class MpSession {
           this.dropHeld();
           this.ranking = m.ranking;
           this.onEvent({ type: 'results', ranking: m.ranking });
+          break;
+        case 'rtc':
+          void this.voice?.signal(m.from, m.data);
           break;
         case 'error':
         case 'pong':
@@ -159,8 +179,32 @@ export class MpSession {
     this.client.send({ t: 'died', tick, score });
   }
 
+  get micOn(): boolean {
+    return this.voice?.micOn ?? false;
+  }
+
+  /** Turns the mic on (asks for permission the first time) or off; the room sees the change. */
+  async setMic(on: boolean): Promise<MicResult> {
+    const voice = this.voice;
+    if (!voice) return 'unsupported';
+    const r = await voice.setMic(on);
+    if (voice !== this.voice) return 'off';
+    if (r === 'on' || r === 'off') {
+      this.client.send({ t: 'mic', on: r === 'on' });
+      if (this.room) voice.sync(this.room.players);
+    }
+    return r;
+  }
+
+  /** The other players' voices follow the game's master mute. */
+  setVoiceMuted(muted: boolean): void {
+    this.voiceMuted = muted;
+    this.voice?.setOutputMuted(muted);
+  }
+
   leave(): void {
     this.dropHeld();
+    this.voice?.close();
     this.client.leave();
   }
 }

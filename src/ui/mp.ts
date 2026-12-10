@@ -1,10 +1,12 @@
 /**
  * Multiplayer screens (GDD §9): the room menu (name, create, join by code), the lobby
- * (code, players, chat, character, ready, start, kick), the countdown, the spectate bar, and
- * the results (a bar chart revealed from last place, the winner, then the play-again vote).
+ * (code and invite, players, chat, character, ready, start, kick), the countdown, the spectate bar, and
+ * the results (a bar chart revealed from last place, the winner, then the play-again vote and
+ * a character picker for the next race).
  * Built from the Ui building blocks, laid out in lp on the 384 lp play height (the `at`
  * helper adds topExtra). Screens with text fields are built once and then updated in parts,
- * so a room update never closes the phone keyboard or loses what is being typed.
+ * so a room update never closes the phone keyboard or loses what is being typed. The voice-chat
+ * mic button sits in the chat row (lobby, results) and in the top-left corner during a race.
  */
 import type { BitmapFont } from '../render/font';
 import type { ChatMsg, PlayerInfo, RankEntry } from '../net/protocol';
@@ -28,6 +30,7 @@ export interface MpHandlers {
   playAgain(): void;
   watchPrev(): void;
   watchNext(): void;
+  toggleMic(): void;
 }
 
 export interface MenuData {
@@ -46,6 +49,9 @@ export interface LobbyData {
   ready: boolean;
   chat: ChatMsg[];
   characterName(id: string): string;
+  /** Your character (the local selection, ahead of the server's echo). */
+  myCharacter: string;
+  micOn: boolean;
 }
 
 export interface ResultsData {
@@ -56,6 +62,9 @@ export interface ResultsData {
   chat: ChatMsg[];
   voted: boolean;
   status: string | null;
+  /** Your character's name (the picker). */
+  characterName: string;
+  micOn: boolean;
 }
 
 /** How much of the results is on screen. */
@@ -90,6 +99,8 @@ const CHART_ROW = 12;
 const CHART_NAME_W = 82;
 const CHART_SCORE_W = 26;
 const STATUS_Y = 248;
+/** Results, character picker: where the game draws your character (feet line, in the chart's place). */
+export const PICK_CHAR_FEET = 196;
 const RESULTS_CHAT_Y = 260;
 const BAR_GOLD = '#F6C343';
 const BAR_BLUE = '#5FB6E6';
@@ -108,15 +119,24 @@ export class MpUi {
   private chatField: Field | null = null;
   private menuStatus: HTMLDivElement | null = null;
   private menuButtons: HTMLButtonElement[] = [];
-  private lobbyParts: { list: HTMLDivElement; chat: HTMLDivElement; hint: HTMLDivElement; status: HTMLDivElement; buttons: HTMLDivElement } | null = null;
-  private resultsParts: {
-    rows: { el: HTMLDivElement; id: string; slot: HTMLSpanElement; bar: HTMLDivElement | null; w: number }[];
-    winner: HTMLDivElement; others: HTMLDivElement; vote: HTMLDivElement; status: HTMLDivElement; chat: HTMLDivElement; buttons: HTMLDivElement;
+  private lobbyParts: {
+    list: HTMLDivElement; chat: HTMLDivElement; invite: HTMLButtonElement; charName: HTMLDivElement; status: HTMLDivElement;
+    buttons: HTMLDivElement; mic: HTMLSpanElement;
   } | null = null;
+  private micRace: HTMLDivElement;
+  private micRaceKey = '';
+  private inviteTimer: ReturnType<typeof setTimeout> | null = null;
+  private resultsParts: {
+    rows: { el: HTMLDivElement; id: string; slot: HTMLSpanElement; mic: HTMLSpanElement; bar: HTMLDivElement | null; w: number }[];
+    winner: HTMLDivElement; chart: HTMLDivElement; others: HTMLDivElement; vote: HTMLDivElement; status: HTMLDivElement;
+    chat: HTMLDivElement; buttons: HTMLDivElement; picker: HTMLDivElement; pickName: HTMLDivElement; mic: HTMLSpanElement;
+  } | null = null;
+  /** Results: the character picker is open (in place of the chart). */
+  private pickOpen = false;
+  private shown: RevealState = { rows: 0, winner: false, vote: false };
   private lastResults: ResultsData | null = null;
   private kickArmed: string | null = null;
   private last: LobbyData | null = null;
-  private hintTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private ui: Ui,
@@ -128,8 +148,9 @@ export class MpUi {
     this.countdown = el('div', 'screen', ui.root);
     this.results = el('div', 'screen', ui.root);
     this.spectate = el('div', 'screen', ui.root);
+    this.micRace = el('div', 'screen', ui.root);
     this.toastEl = el('div', 'screen', ui.root);
-    for (const s of [this.menu, this.lobby, this.countdown, this.results, this.spectate, this.toastEl]) s.hidden = true;
+    for (const s of [this.menu, this.lobby, this.countdown, this.results, this.spectate, this.micRace, this.toastEl]) s.hidden = true;
   }
 
   // -------------------------------------------------------------------------
@@ -197,9 +218,10 @@ export class MpUi {
     return box;
   }
 
-  private chatInput(parent: HTMLElement, y: number): Field {
+  /** The chat row: text field, send, and the voice-chat mic button (in the returned slot). */
+  private chatInput(parent: HTMLElement, y: number): { field: Field; mic: HTMLSpanElement } {
     const row = el('div', 'row chat-row', parent);
-    const chars = Math.floor((this.ui.lay.viewW - 8 - 36) / 8);
+    const chars = Math.floor((this.ui.lay.viewW - 8 - 60) / 8);
     const f = this.field({
       chars, scale: 1, placeholder: pt.chatHint, value: '', aria: pt.chatHint,
       filter: (s) => filterTyping(s, CHAT_MAX),
@@ -207,8 +229,25 @@ export class MpUi {
     });
     row.appendChild(f.root);
     this.ui.packButton('next', 1, pt.a11y.send, () => this.sendChat(f), row);
+    const mic = el('span', 'row', row);
     this.ui.at(row, 'center', y);
-    return f;
+    return { field: f, mic };
+  }
+
+  /** Fills a slot with the mic button: green when live, crossed out when muted. */
+  private micButton(slot: HTMLElement, on: boolean): void {
+    slot.replaceChildren();
+    const b = this.ui.button(iconCanvas(on ? 'micOn' : 'micOff'), 1, on ? pt.a11y.micOn : pt.a11y.micOff, this.h.toggleMic, slot);
+    b.setAttribute('aria-pressed', String(on));
+  }
+
+  /** A name followed by the small mic icon when that player's mic is live. */
+  private nameWithMic(parent: HTMLElement, name: string, gold: boolean, mic: boolean): HTMLSpanElement {
+    const box = el('span', 'row name-mic', parent);
+    box.appendChild(this.label(name, 1, { gold }));
+    const m = el('span', 'row', box);
+    if (mic) m.appendChild(sized(iconCanvas('micSmall'), 1));
+    return m;
   }
 
   private sendChat(f: Field): void {
@@ -286,11 +325,16 @@ export class MpUi {
     l.hidden = false;
     this.kickArmed = null;
 
-    const code = this.ui.textButton(`${pt.room} ${d.code}`, this.h.share, l, { aria: pt.a11y.share });
-    code.classList.add('plain');
-    this.ui.at(code, 'center', 2);
-    const hint = el('div', 'hint', l);
-    this.ui.at(hint, 'center', 27);
+    // Top: the room code (a label, big and gold for people typing it in) and the invite button.
+    const top = el('div', 'row lobby-top', l);
+    Object.assign(top.style, { position: 'absolute', left: '6px', right: '6px', top: `${4 + this.ui.lay.topExtra}px` });
+    const code = el('div', 'room-code', top);
+    code.setAttribute('aria-label', `${pt.room} ${d.code}`);
+    // The text canvases have room above for accents and below for the outline: trim it.
+    code.appendChild(this.label(pt.room, 1)).style.margin = '-2px 0 -3px';
+    code.appendChild(this.label(d.code, 2, { gold: true })).style.margin = '-4px 0 -6px';
+    const invite = this.ui.textButton(pt.invite, this.h.share, top, { scale: 1, variant: 'share', aria: pt.a11y.invite });
+    invite.prepend(sized(iconCanvas('share'), 1));
 
     const list = el('div', 'plist', l);
     this.ui.at(list, 'center', LIST_TOP);
@@ -299,8 +343,13 @@ export class MpUi {
     const chatTop = LIST_TOP + 10 * PROW_H + 4;
     const chat = el('div', '', l);
     this.ui.at(chat, 'center', chatTop);
-    this.chatField = this.chatInput(l, chatTop + CHAT_LINES * ROW_H + 4);
+    const chatIn = this.chatInput(l, chatTop + CHAT_LINES * ROW_H + 4);
+    this.chatField = chatIn.field;
     this.chatField.set(typed);
+
+    // Your character's name, under the chat box and above the character.
+    const charName = el('div', 'status', l);
+    this.ui.at(charName, 'center', LOBBY_NAME_Y);
 
     // Character carousel (the character itself is drawn by the game, feet at LOBBY_CHAR_FEET).
     const prev = this.ui.packButton('previous', 1, pt.a11y.previous, this.h.prev, l);
@@ -315,8 +364,7 @@ export class MpUi {
     const buttons = el('div', 'row bottom-row', l);
     Object.assign(buttons.style, { position: 'absolute', left: '4px', right: '4px', bottom: 'calc(4px + var(--safe-bottom))' });
 
-    this.lobbyParts = { list, chat, hint, status, buttons };
-    this.showHint(pt.tapToShare);
+    this.lobbyParts = { list, chat, invite, charName, status, buttons, mic: chatIn.mic };
     this.updateLobby(d);
   }
 
@@ -339,7 +387,7 @@ export class MpUi {
       row.disabled = !kickable;
       const crown = el('span', 'slot', row);
       if (q.host) crown.appendChild(sized(iconCanvas('crown'), 1));
-      row.appendChild(this.label(q.name, 1, { gold: me }));
+      this.nameWithMic(row, q.name, me, q.mic);
       const right = el('span', 'right', row);
       if (this.kickArmed === q.id) {
         row.classList.add('armed');
@@ -365,6 +413,8 @@ export class MpUi {
     }
 
     p.chat.replaceChildren(this.chatLines(d.chat, d.myId, CHAT_LINES));
+    p.charName.replaceChildren(this.label(d.characterName(d.myCharacter), 1, { gold: true }));
+    this.micButton(p.mic, d.micOn);
 
     // Status and buttons.
     p.status.replaceChildren();
@@ -380,13 +430,18 @@ export class MpUi {
     if (d.isHost) this.ui.textButton(pt.start, this.h.start, p.buttons, { scale: 1, disabled: !d.canStart, variant: 'go' });
   }
 
-  /** A short message in the hint line under the code (e.g. "copied"), back to the hint after. */
-  showHint(s: string, ms = 0): void {
-    const hint = this.lobbyParts?.hint;
-    if (!hint) return;
-    hint.replaceChildren(this.label(s, 1, { gold: ms > 0 }));
-    if (this.hintTimer) clearTimeout(this.hintTimer);
-    if (ms > 0) this.hintTimer = setTimeout(() => this.showHint(pt.tapToShare), ms);
+  /** The invite button says "COPIADO!" with a tick for a moment (the link went to the clipboard). */
+  showCopied(ms = 1500): void {
+    const b = this.lobbyParts?.invite;
+    if (!b) return;
+    const set = (copied: boolean) => {
+      b.replaceChildren(sized(iconCanvas(copied ? 'tick' : 'share'), 1), this.label(copied ? pt.copied : pt.invite, 1));
+    };
+    set(true);
+    if (this.inviteTimer) clearTimeout(this.inviteTimer);
+    this.inviteTimer = setTimeout(() => {
+      if (this.lobbyParts?.invite === b) set(false);
+    }, ms);
   }
 
   hideLobby(): void {
@@ -438,6 +493,19 @@ export class MpUi {
     }
   }
 
+  /** The mic button at the left during a race, `y` lp from the play top (null hides it). */
+  showMicButton(on: boolean | null, y = 0): void {
+    const key = on === null ? '' : `${on}|${y}`;
+    if (key === this.micRaceKey) return;
+    this.micRaceKey = key;
+    const g = this.micRace;
+    g.hidden = on === null;
+    if (on === null) return g.replaceChildren();
+    const slot = el('span', 'row');
+    this.micButton(slot, on);
+    g.replaceChildren(this.ui.at(slot, 4, y));
+  }
+
   /** A one-line message for `ms`, `y` lp from the play top (e.g. "ANA ENTROU"). */
   toast(text: string, y: number, ms = 2500): void {
     const t = this.toastEl;
@@ -483,12 +551,12 @@ export class MpUi {
       const slot = el('span', 'slot', row);
       const name = el('span', 'cname', row);
       name.style.width = `${CHART_NAME_W}px`;
-      name.appendChild(this.label(r.name, 1, { gold: r.id === d.myId }));
+      const mic = this.nameWithMic(name, r.name, r.id === d.myId, false);
       const bar = el('div', 'bar', row);
       bar.style.background = r.place === 1 ? BAR_GOLD : BAR_BLUE;
       const w = Math.max(2, Math.round((r.score / max) * barMax));
       row.appendChild(this.label(String(r.score), 1));
-      return { el: row, id: r.id, slot, bar, w };
+      return { el: row, id: r.id, slot, mic, bar, w };
     });
     // Everyone else in the room (joined mid-race or sat it out): names only, shown with the vote.
     const others = el('div', 'chart', g);
@@ -500,12 +568,25 @@ export class MpUi {
     this.ui.at(status, 'center', STATUS_Y);
     const chat = el('div', '', vote);
     this.ui.at(chat, 'center', RESULTS_CHAT_Y);
-    this.chatField = this.chatInput(vote, RESULTS_CHAT_Y + RESULTS_CHAT_LINES * ROW_H + 2);
+    const chatIn = this.chatInput(vote, RESULTS_CHAT_Y + RESULTS_CHAT_LINES * ROW_H + 2);
+    this.chatField = chatIn.field;
     this.chatField.set(typed);
     const buttons = el('div', 'row bottom-row', vote);
     Object.assign(buttons.style, { position: 'absolute', left: '4px', right: '4px', bottom: 'calc(4px + var(--safe-bottom))' });
 
-    this.resultsParts = { rows, winner, others, vote, status, chat, buttons };
+    // The character picker for the next race, in the chart's place (the game draws your
+    // character, feet at PICK_CHAR_FEET), opened by the person button next to the vote.
+    const picker = el('div', '', vote);
+    const prev = this.ui.packButton('previous', 1, pt.a11y.previous, this.h.prev, picker);
+    this.ui.at(prev, 34, PICK_CHAR_FEET - 40);
+    const next = this.ui.packButton('next', 1, pt.a11y.next, this.h.next, picker);
+    Object.assign(next.style, { position: 'absolute', right: '34px', top: `${PICK_CHAR_FEET - 40 + this.ui.lay.topExtra}px` });
+    const pickName = el('div', 'status', picker);
+    this.ui.at(pickName, 'center', PICK_CHAR_FEET + 4);
+    const ok = this.ui.textButton(pt.ok, () => this.setPicking(false), picker, { scale: 1 });
+    this.ui.at(ok, 'center', PICK_CHAR_FEET + 28);
+
+    this.resultsParts = { rows, winner, chart, others, vote, status, chat, buttons, picker, pickName, mic: chatIn.mic };
     this.setReveal(reveal);
     this.updateResults(d);
   }
@@ -522,8 +603,30 @@ export class MpUi {
     });
     p.winner.hidden = !r.winner;
     p.vote.hidden = !r.vote;
-    p.others.hidden = !r.vote;
+    this.shown = r;
+    this.applyPicking();
     if (!r.vote) this.chatField?.input.blur();
+  }
+
+  /** Results: true while the character picker is open (the game then draws your character). */
+  get picking(): boolean {
+    return this.pickOpen && !!this.resultsParts && this.shown.vote;
+  }
+
+  setPicking(on: boolean): void {
+    if (this.pickOpen === on) return;
+    this.pickOpen = on;
+    this.applyPicking();
+    if (this.lastResults) this.updateResults(this.lastResults);
+  }
+
+  private applyPicking(): void {
+    const p = this.resultsParts;
+    if (!p) return;
+    const picking = this.picking;
+    p.chart.hidden = picking;
+    p.others.hidden = picking || !this.shown.vote;
+    p.picker.hidden = !picking;
   }
 
   /** Refreshes the vote checks, the other players, the status, the chat and the vote button. */
@@ -536,6 +639,8 @@ export class MpUi {
       const q = byId.get(row.id);
       row.slot.replaceChildren();
       if (q?.ready) row.slot.appendChild(sized(iconCanvas('tick'), 1));
+      row.mic.replaceChildren();
+      if (q?.mic) row.mic.appendChild(sized(iconCanvas('micSmall'), 1));
       row.el.classList.toggle('gone', !q);
     }
     p.others.replaceChildren();
@@ -544,11 +649,12 @@ export class MpUi {
       row.style.height = `${CHART_ROW}px`;
       const slot = el('span', 'slot', row);
       if (q.ready) slot.appendChild(sized(iconCanvas('tick'), 1));
-      row.appendChild(this.label(q.name, 1, { gold: q.id === d.myId }));
+      this.nameWithMic(row, q.name, q.id === d.myId, q.mic);
     }
     p.status.replaceChildren();
     if (d.status) p.status.appendChild(this.label(d.status, 1, { gold: true }));
     p.chat.replaceChildren(this.chatLines(d.chat, d.myId, RESULTS_CHAT_LINES));
+    this.micButton(p.mic, d.micOn);
     p.buttons.replaceChildren();
     this.ui.packButton('back', 2, pt.a11y.leave, this.h.leave, p.buttons);
     const again = this.ui.textButton(pt.playAgain, this.h.playAgain, p.buttons, {
@@ -556,6 +662,10 @@ export class MpUi {
     });
     again.setAttribute('aria-pressed', String(d.voted));
     if (d.voted) again.prepend(sized(iconCanvas('tick'), 1));
+    const pick = this.ui.button(iconCanvas('person'), 2, pt.a11y.changeCharacter, () => this.setPicking(!this.pickOpen), p.buttons);
+    pick.style.marginLeft = 'auto';
+    pick.setAttribute('aria-pressed', String(this.pickOpen));
+    p.pickName.replaceChildren(this.label(d.characterName, 2, { gold: true, maxChars: 12 }));
   }
 
   /** Only the status line (the play-again countdown ticks every second). */
@@ -575,6 +685,7 @@ export class MpUi {
   hideResults(): void {
     this.results.hidden = true;
     this.resultsParts = null;
+    this.pickOpen = false;
     this.chatField?.input.blur();
   }
 
@@ -583,10 +694,13 @@ export class MpUi {
     this.hideLobby();
     this.hideResults();
     this.showSpectate(null, false);
+    this.showMicButton(null);
     this.showCountdown(null);
     this.toastEl.hidden = true;
   }
 }
 
 /** Where the lobby draws your character (feet line, lp on the 384 lp play height). */
-export const LOBBY_CHAR_FEET = 316;
+export const LOBBY_CHAR_FEET = 326;
+/** Lobby: your character's name, under the chat box (which ends at 260) and above the character. */
+const LOBBY_NAME_Y = 262;

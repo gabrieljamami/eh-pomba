@@ -30,7 +30,7 @@ import type { CloseReason } from './net/client';
 import { COUNTDOWN_MS, type PlayerInfo, type RankEntry } from './net/protocol';
 import { cleanCode, cleanName, isCode } from './net/text';
 import { pt } from './strings';
-import { LOBBY_CHAR_FEET, MpUi, RESULTS_CHAR_FEET, type LobbyData, type ResultsData, type RevealState } from './ui/mp';
+import { LOBBY_CHAR_FEET, MpUi, PICK_CHAR_FEET, RESULTS_CHAR_FEET, type LobbyData, type ResultsData, type RevealState } from './ui/mp';
 
 export type State =
   | 'title' | 'settings' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover'
@@ -53,6 +53,8 @@ const CONFETTI_EVERY_MS = 600;
 const RESULTS_AFTER_WATCH_MS = 800;
 /** Room players who join mid-race: "NAME ENTROU" shows this long. */
 const JOIN_TOAST_MS = 2500;
+/** Where the mic messages (permission denied, no mic) show, lp from the play top. */
+const MIC_TOAST_Y = 150;
 
 const MAX_STEPS = 5;
 
@@ -98,6 +100,8 @@ export class Game {
   private swipeX: number | null = null;
   private landscape = false;
   private hiddenAt = 0;
+  /** Voice chat: a mic change (permission prompt) is in progress. */
+  private micBusy = false;
   readonly debug: boolean;
   private autopilot: ((s: WorldState) => boolean) | null = null;
   private fps = 60;
@@ -186,6 +190,7 @@ export class Game {
       playAgain: () => this.session?.setReady(!(this.session.me?.ready ?? false)),
       watchPrev: () => this.watch(-1),
       watchNext: () => this.watch(1),
+      toggleMic: () => this.toggleMic(),
     });
     stage.onResize((l) => this.onLayout(l));
     this.applyAudioSettings();
@@ -287,8 +292,14 @@ export class Game {
     this.save.write();
     this.player.setCharacter(this.art);
     this.player.setMode('idle');
-    if (this.state === 'lobby') this.session?.setCharacter(this.character.id);
-    else this.showTitleUi();
+    if (this.state === 'lobby') {
+      this.session?.setCharacter(this.character.id);
+      if (this.session) this.mpUi.updateLobby(this.lobbyData());
+    } else if (this.state === 'podium') {
+      // For the next race (the server takes it on the results screen too).
+      this.session?.setCharacter(this.character.id);
+      this.mpUi.updateResults(this.resultsData(performance.now()));
+    } else this.showTitleUi();
   }
 
   private openSettings(): void {
@@ -333,11 +344,13 @@ export class Game {
     if (!this.sound.context) return; // audio settings are applied again on unlock
     this.sound.setMusicEnabled(s.music && !s.muted);
     this.sound.setSfxEnabled(s.sfx && !s.muted);
+    this.session?.setVoiceMuted(s.muted);
   }
 
   /** Called on the first user gesture (audio unlock, iOS needs a gesture). */
   unlockAudio(): void {
     this.sound.unlock();
+    this.session?.voice?.resumePlayback();
     this.applyAudioSettings();
     if (!this.sound.musicPlaying) this.sound.startMusic();
   }
@@ -538,11 +551,35 @@ export class Game {
     s.onEvent = (e) => {
       if (this.session === s) this.onMpEvent(e);
     };
+    s.setVoiceMuted(this.save.data.settings.muted);
+    this.sound.setVoiceActive(false);
+  }
+
+  /** Voice chat: mutes or unmutes your mic (the first unmute asks for permission). */
+  private toggleMic(): void {
+    const s = this.session;
+    if (!s || this.micBusy) return;
+    this.micBusy = true;
+    s.setMic(!s.micOn).then((r) => {
+      this.micBusy = false;
+      if (this.session !== s) return;
+      if (r === 'denied' || r === 'unsupported') this.mpUi.toast(r === 'denied' ? pt.micDenied : pt.micUnavailable, MIC_TOAST_Y, 3500);
+      this.afterMic();
+    });
+  }
+
+  /** After the mic changed: the iOS audio session and the mic button on screen. */
+  private afterMic(): void {
+    const on = this.session?.micOn ?? false;
+    this.sound.setVoiceActive(on);
+    if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
+    else if (this.state === 'podium') this.mpUi.updateResults(this.resultsData(performance.now()));
   }
 
   private leaveRoom(): void {
     this.session?.leave();
     this.session = null;
+    this.sound.setVoiceActive(false);
     this.race = null;
     this.toMpMenu();
   }
@@ -580,8 +617,12 @@ export class Game {
         // Not in a race (e.g. still connecting): show them now.
         if (this.state !== 'mpRacing' && this.state !== 'mpCountdown') this.toPodium(true);
         break;
+      case 'mic':
+        this.afterMic();
+        break;
       case 'closed':
         this.session = null;
+        this.sound.setVoiceActive(false);
         this.race = null;
         this.toMpMenu(pt.errors[e.reason as CloseReason]);
         break;
@@ -600,6 +641,8 @@ export class Game {
       ready: s.me?.ready ?? false,
       chat: s.chat,
       characterName: (id) => chars.find((c) => c.id === id)?.name ?? id.toUpperCase(),
+      myCharacter: this.character.id,
+      micOn: s.micOn,
     };
   }
 
@@ -627,7 +670,7 @@ export class Game {
     if (navigator.share) {
       navigator.share({ title: pt.title, text, url }).catch(() => {});
     } else {
-      navigator.clipboard?.writeText(`${text} ${url}`).then(() => this.mpUi.showHint(pt.copied, 1500), () => {});
+      navigator.clipboard?.writeText(`${text} ${url}`).then(() => this.mpUi.showCopied(), () => {});
     }
   }
 
@@ -784,7 +827,9 @@ export class Game {
     this.pendingResults = null;
     this.race = null;
     this.remoteViews.clear();
-    this.player.hidden = true;
+    this.player.hidden = true; // shown while the character picker is open
+    this.player.setCharacter(this.art);
+    this.player.setMode('idle');
     this.particles.clear();
     this.world = createWorld({ seed: 1, assist: false, easyStart: false });
     this.winnerViews = this.ranking.filter((r) => r.place === 1).slice(0, 3).map((r) => {
@@ -841,6 +886,7 @@ export class Game {
     }
     if (r.vote) this.mpUi.setResultsStatus(this.voteStatus(now));
     for (const v of this.winnerViews) v.update(dt, false);
+    this.player.hidden = !this.mpUi.picking;
   }
 
   /** The vote line: the countdown once 2+ voted, else what you're waiting for. */
@@ -858,7 +904,8 @@ export class Game {
     const s = this.session;
     return {
       myId: s?.myId ?? '', ranking: this.ranking, players: s?.room?.players ?? [], chat: s?.chat ?? [],
-      voted: s?.me?.ready ?? false, status: this.voteStatus(now),
+      voted: s?.me?.ready ?? false, status: this.voteStatus(now), characterName: this.character.name,
+      micOn: s?.micOn ?? false,
     };
   }
 
@@ -922,6 +969,8 @@ export class Game {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         this.hiddenAt = performance.now();
+        // Never keep the mic live in the background.
+        if (this.session?.micOn) void this.session.setMic(false).then(() => this.afterMic());
         this.toPaused();
         this.sound.suspend();
       } else if (this.state !== 'paused') {
@@ -1115,6 +1164,7 @@ export class Game {
           pv.draw(cp, x, RESULTS_CHAR_FEET - FEET_DY, 0, { still: this.reducedMotion });
         });
       }
+      this.player.draw(cp, Math.round(v.viewW / 2), PICK_CHAR_FEET - FEET_DY, 0);
     } else if (this.state === 'lobby') {
       this.player.draw(cp, Math.round(v.viewW / 2), LOBBY_CHAR_FEET - FEET_DY, 0);
     } else if (this.state === 'mpCountdown') {
@@ -1152,6 +1202,9 @@ export class Game {
       const race = this.race;
       const names = race.names();
       this.names.draw(d, v, names, this.ui.safeTopLp());
+      // The mic button, at the left under the names (the score is centred there).
+      const top = -v.topExtra + Math.max(4, Math.ceil(this.ui.safeTopLp()) + 2);
+      this.mpUi.showMicButton(this.session?.micOn ?? false, top + NamesBar.height(names.length) + 2);
       const watched = this.watching ? race.watched : null;
       const score = watched ? race.remoteScoreAt(watched, race.clock(now) - REMOTE_DELAY_TICKS) : race.score;
       this.hud.draw(d, v, score, this.ui.safeTopLp(), this.reducedMotion, NamesBar.height(names.length) + 2);

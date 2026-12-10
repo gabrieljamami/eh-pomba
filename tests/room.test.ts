@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { RoomCore, rank, type Conn } from '../server/src/roomCore';
-import { AGAIN_WAIT_MS, COUNTDOWN_MS, MAX_PLAYERS, SILENCE_MS, START_MARGIN_MS, type ServerMsg } from '../src/net/protocol';
+import {
+  AGAIN_WAIT_MS, COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, type ServerMsg,
+} from '../src/net/protocol';
 import { cleanChat, cleanCode, cleanName, filterTyping } from '../src/net/text';
 
 class FakeConn implements Conn {
@@ -271,6 +273,18 @@ describe('play again', () => {
     expect(room.phase).toBe('racing');
   });
 
+  it('lets players change character for the next race, but not during one', () => {
+    const { room, conns, ids, vote } = results(2);
+    room.message(ids[1], { t: 'character', characterId: 'biel' });
+    expect(conns[0].last('room')!.room.players[1].characterId).toBe('biel');
+    expect(room.ranking.find((r) => r.id === ids[1])!.characterId).toBe('bia'); // the last race keeps its own
+    vote(0);
+    vote(1);
+    expect(conns[0].last('start')!.racers.map((p) => p.characterId)).toEqual(['bia', 'biel']);
+    room.message(ids[0], { t: 'character', characterId: 'cayo' });
+    expect(conns[1].last('room')!.room.players[0].characterId).toBe('bia');
+  });
+
   it('shows the results to a player who joins then, who can vote', () => {
     const { room, vote } = results(2);
     const c = new FakeConn();
@@ -282,6 +296,44 @@ describe('play again', () => {
     room.message(id, { t: 'ready', ready: true });
     expect(room.phase).toBe('racing');
     expect(c.last('start')!.racers.map((p) => p.id)).toContain(id);
+  });
+});
+
+describe('voice', () => {
+  const offer = { sdp: { type: 'offer' as const, sdp: 'v=0' } };
+
+  it('shows who has the mic on, and clears it when that player rejoins', () => {
+    const { room, conns, ids } = setup(2);
+    room.message(ids[1], { t: 'mic', on: true });
+    expect(conns[0].last('room')!.room.players[1].mic).toBe(true);
+    room.join(new FakeConn(), { t: 'hello', clientId: 'c1', name: 'volta', characterId: 'bia' });
+    expect(conns[0].last('room')!.room.players[1].mic).toBe(false);
+  });
+
+  it('relays a signal only to the named player', () => {
+    const { room, conns, ids } = setup(3);
+    room.message(ids[0], { t: 'rtc', to: ids[2], data: offer });
+    expect(conns[2].last('rtc')).toEqual({ t: 'rtc', from: ids[0], data: offer });
+    expect(conns[1].last('rtc')).toBeUndefined();
+    expect(conns[0].last('rtc')).toBeUndefined();
+    room.message(ids[0], { t: 'rtc', to: ids[0], data: offer });
+    room.message(ids[0], { t: 'rtc', to: 'p99', data: offer });
+    expect(conns[0].last('rtc')).toBeUndefined();
+  });
+
+  it('rate-limits signals', () => {
+    const { room, conns, ids } = setup(2);
+    for (let k = 0; k < RTC_BURST + 5; k++) room.message(ids[0], { t: 'rtc', to: ids[1], data: { ice: null } });
+    expect(conns[1].sent.filter((m) => m.t === 'rtc').length).toBe(RTC_BURST);
+  });
+
+  it('rejects malformed or oversized signals', () => {
+    const msg = (data: unknown) => parseClientMsg(JSON.stringify({ t: 'rtc', to: 'p1', data }));
+    expect(msg(offer)).not.toBeNull();
+    expect(msg({ ice: { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 } })).not.toBeNull();
+    expect(msg({ sdp: { type: 'rollback', sdp: '' } })).toBeNull();
+    expect(msg({ other: 1 })).toBeNull();
+    expect(msg({ sdp: { type: 'offer', sdp: 'x'.repeat(RTC_MAX) } })).toBeNull();
   });
 });
 

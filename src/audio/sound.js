@@ -145,6 +145,12 @@ export const SONG_LENGTH_SECONDS = SONG_STEPS.length * STEP;
  */
 export function createSound({ context } = {}) {
   let ctx = context ?? null;
+  /** Ours to replace (not a test's OfflineAudioContext). */
+  const ownContext = !context;
+  /** A resume was refused (iOS can leave a context stuck after an interruption): replace it on the next gesture. */
+  let stale = false;
+  /** Voice chat: the microphone is live. */
+  let voiceActive = false;
   let master, musicBus, sfxBus, leadBus, noise, pulse25, pulse12;
   let musicEnabled = true;
   let sfxEnabled = true;
@@ -352,6 +358,44 @@ export function createSound({ context } = {}) {
     }
   }
 
+  function startPump() {
+    nextStepTime = ctx.currentTime + 0.06;
+    applyMusicGain(0.05);
+    pump();
+    timer = setInterval(pump, 25);
+  }
+
+  /**
+   * iOS (Safari and every other iOS browser) puts web audio in the "ambient" session by default,
+   * so the ring/silent switch mutes the game. "playback" plays through it; it is used only
+   * while some sound is on, and "ambient" (mixes with other apps' audio) when all is off.
+   * While the voice-chat mic is live it is "play-and-record", so capture and game audio coexist.
+   */
+  function applySession() {
+    const session = globalThis.navigator?.audioSession;
+    if (!session || !ownContext) return;
+    const type = voiceActive ? 'play-and-record' : musicEnabled || sfxEnabled ? 'playback' : 'ambient';
+    try {
+      if (session.type !== type) session.type = type;
+    } catch {
+      // Not allowed in this browser: keep its default.
+    }
+  }
+
+  /** Starts over on a new AudioContext, keeping the music going. */
+  function rebuild() {
+    const playing = timer !== null;
+    if (playing) clearInterval(timer);
+    timer = null;
+    ctx.close?.().catch(() => {});
+    ctx = null;
+    master = null;
+    stale = false;
+    init();
+    applyMusicGain(0.01);
+    if (playing) startPump();
+  }
+
   function applyMusicGain(seconds) {
     const target = musicEnabled ? MUSIC_LEVEL * musicLevel : 0;
     const p = musicBus.gain;
@@ -366,10 +410,25 @@ export function createSound({ context } = {}) {
       return ctx;
     },
 
-    /** Call from inside the first user gesture (required on iOS). Safe to call every tap. */
+    /**
+     * Call from inside every user gesture (required on iOS). Cheap once running. Also recovers
+     * after the app was in the background: iOS then leaves the context "interrupted" (not
+     * "suspended"), and only a resume from inside a gesture brings the sound back.
+     */
     unlock() {
       init();
-      if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+      applySession();
+      if (ownContext && (stale || ctx.state === 'closed')) rebuild();
+      if (ctx.state === 'running' || !ctx.resume) return;
+      const c = ctx;
+      c.resume().catch(() => {
+        if (c === ctx && !globalThis.document?.hidden) stale = true;
+      });
+      // A silent one-sample buffer started inside the gesture completes the unlock on older iOS.
+      const blip = c.createBufferSource();
+      blip.buffer = c.createBuffer(1, 1, c.sampleRate);
+      blip.connect(c.destination);
+      blip.start(0);
     },
 
     /** Play a sound effect now (or at `when`, in context time). */
@@ -386,10 +445,7 @@ export function createSound({ context } = {}) {
       init();
       if (timer !== null) return;
       stepIndex = 0;
-      nextStepTime = ctx.currentTime + 0.06;
-      applyMusicGain(0.05);
-      pump();
-      timer = setInterval(pump, 25);
+      startPump();
     },
 
     stopMusic(fadeSeconds = 0.3) {
@@ -417,12 +473,20 @@ export function createSound({ context } = {}) {
       init();
       musicEnabled = on;
       applyMusicGain(0.1);
+      applySession();
     },
 
     setSfxEnabled(on) {
       init();
       sfxEnabled = on;
       sfxBus.gain.setTargetAtTime(on ? SFX_LEVEL : 0, ctx.currentTime, 0.02);
+      applySession();
+    },
+
+    /** Voice chat: the microphone is live (iOS audio session, see applySession). */
+    setVoiceActive(on) {
+      voiceActive = on;
+      applySession();
     },
 
     /** Pause/resume everything (app hidden, auto-pause). */

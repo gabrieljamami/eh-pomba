@@ -176,7 +176,7 @@ export class Ui {
    * A button with a bitmap-text label on a panel-coloured plate. 2× text when it fits the
    * view, else 1×. `variant` 'go' is green (ready, start), 'danger' red (remove).
    */
-  textButton(label: string, onClick: () => void, parent: HTMLElement, o: { scale?: number; disabled?: boolean; variant?: 'go' | 'danger'; aria?: string } = {}): HTMLButtonElement {
+  textButton(label: string, onClick: () => void, parent: HTMLElement, o: { scale?: number; disabled?: boolean; variant?: 'go' | 'danger' | 'share'; aria?: string } = {}): HTMLButtonElement {
     const b = el('button', `btn tbtn${o.variant ? ` ${o.variant}` : ''}`, parent);
     b.type = 'button';
     b.setAttribute('aria-label', o.aria ?? label);

@@ -306,6 +306,12 @@ canvas#game {
     inset 2px 2px 0 #9be070,
     inset -2px -2px 0 #3e8f2a;
 }
+.tbtn.share {
+  background: #4fa8e8;
+  box-shadow:
+    inset 2px 2px 0 #8ccbf2,
+    inset -2px -2px 0 #2f7db8;
+}
 .tbtn.danger {
   background: #d0583a;
 }
@@ -445,6 +451,19 @@ canvas#game {
 }
 .chat-row .btn {
   min-width: 0;
+}
+.lobby-top {
+  justify-content: space-between;
+  align-items: center;
+}
+.room-code {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.name-mic {
+  justify-content: flex-start;
+  gap: 3px;
 }
 .bottom-row {
   justify-content: flex-start;
