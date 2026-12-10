@@ -1,7 +1,7 @@
 /**
  * Game state machine (GDD §9, §11.2): TITLE ⇄ SETTINGS → READY → PLAYING ⇄ PAUSED → CRASHING →
  * GAME_OVER → READY / TITLE. Multiplayer: TITLE → MP_MENU → LOBBY → MP_COUNTDOWN → MP_RACING →
- * PODIUM → LOBBY. Owns the fixed 60 Hz sim loop, the input log, audio cues, juice and save
+ * PODIUM (results + play-again vote) → MP_COUNTDOWN → … Owns the fixed 60 Hz sim loop, the input log, audio cues, juice and save
  * writes. The sim itself (src/sim) stays pure; everything here is presentation.
  */
 import type { Assets, CharacterDef, Frame } from './assets/loader';
@@ -27,10 +27,10 @@ import { Ui, type SettingKey } from './ui/ui';
 import { MpRace, REMOTE_DELAY_TICKS } from './mp/race';
 import { MpSession, type SessionEvent } from './mp/session';
 import type { CloseReason } from './net/client';
-import type { PlayerInfo, RankEntry } from './net/protocol';
+import { COUNTDOWN_MS, type PlayerInfo, type RankEntry } from './net/protocol';
 import { cleanCode, cleanName, isCode } from './net/text';
 import { pt } from './strings';
-import { LOBBY_CHAR_FEET, MpUi, type LobbyData } from './ui/mp';
+import { LOBBY_CHAR_FEET, MpUi, RESULTS_CHAR_FEET, type LobbyData, type ResultsData, type RevealState } from './ui/mp';
 
 export type State =
   | 'title' | 'settings' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover'
@@ -42,6 +42,17 @@ const STATE_EVERY_TICKS = 4;
 const SHADOW_ALPHA = 0.55;
 /** How long "JÁ!" shows after the countdown. */
 const GO_MS = 700;
+/** Results: the first chart row shows after this, then one row a second from the last place up. */
+const REVEAL_START_MS = 500;
+const REVEAL_STEP_MS = 1000;
+/** Results: how long the winner celebrates before the play-again vote shows. */
+const CELEBRATE_MS = 3000;
+/** Results: confetti over the winner this often while celebrating. */
+const CONFETTI_EVERY_MS = 600;
+/** When watching, the results wait this long after the race ends so the last death is seen. */
+const RESULTS_AFTER_WATCH_MS = 800;
+/** Room players who join mid-race: "NAME ENTROU" shows this long. */
+const JOIN_TOAST_MS = 2500;
 
 const MAX_STEPS = 5;
 
@@ -106,6 +117,17 @@ export class Game {
   private goMs = Infinity;
   private deadMs = 0;
   private pendingResults: RankEntry[] | null = null;
+  /** Time since the results arrived during the race. */
+  private resultsMs = 0;
+  /** Results screen: the ranking shown, the winners' views and the reveal so far. */
+  private ranking: RankEntry[] = [];
+  private winnerViews: PlayerView[] = [];
+  private reveal: RevealState = { rows: 0, winner: false, vote: false };
+  /** Results screen: added to stateMs (skips the reveal for players who join on this screen). */
+  private revealOffset = 0;
+  private confettiMs = 0;
+  /** Room player ids seen so far, to announce players joining mid-race. */
+  private knownIds = new Set<string>();
 
   constructor(
     private stage: Stage,
@@ -161,7 +183,9 @@ export class Game {
       kick: (id) => this.session?.kick(id),
       chat: (text) => this.session?.sendChat(text),
       share: () => this.shareRoom(),
-      backToRoom: () => this.toLobby(),
+      playAgain: () => this.session?.setReady(!(this.session.me?.ready ?? false)),
+      watchPrev: () => this.watch(-1),
+      watchNext: () => this.watch(1),
     });
     stage.onResize((l) => this.onLayout(l));
     this.applyAudioSettings();
@@ -528,15 +552,21 @@ export class Game {
     switch (e.type) {
       case 'welcome':
         this.menuCode = s.code;
-        this.toLobby();
+        this.knownIds = new Set(s.room?.players.map((p) => p.id) ?? []);
+        // Mid-race the session delivers the race as a 'start' once its clock is synced (the
+        // menu shows CONECTANDO... until then); on the results screen you can vote at once.
+        if (s.room?.phase === 'results') this.toPodium(true);
+        else if (s.room?.phase !== 'racing') this.toLobby();
         break;
       case 'room':
         if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
-        if (this.race && s.room) this.race.setAlive(s.room.players);
+        else if (this.state === 'podium') this.mpUi.updateResults(this.resultsData(performance.now()));
+        if (this.race && s.room) this.race.setRoom(s.room.players);
+        this.announceJoins();
         break;
       case 'chat':
         if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
-        else if (this.state === 'podium') this.mpUi.updatePodiumChat(s.chat, s.myId);
+        else if (this.state === 'podium') this.mpUi.updateResultsChat(s.chat, s.myId);
         break;
       case 'start':
         this.toMpCountdown(e.seed, e.startAtLocal, e.racers);
@@ -546,6 +576,9 @@ export class Game {
         break;
       case 'results':
         this.pendingResults = e.ranking;
+        this.resultsMs = 0;
+        // Not in a race (e.g. still connecting): show them now.
+        if (this.state !== 'mpRacing' && this.state !== 'mpCountdown') this.toPodium(true);
         break;
       case 'closed':
         this.session = null;
@@ -610,9 +643,11 @@ export class Game {
       view.setMode('idle');
       this.remoteViews.set(r.id, { view, hops: 0 });
     }
+    if (s.room) this.race.setRoom(s.room.players);
+    this.knownIds = new Set(s.room?.players.map((p) => p.id) ?? []);
     this.set('mpCountdown');
     this.mpUi.hideAll();
-    this.player.hidden = false;
+    this.player.hidden = this.race.spectator;
     this.player.setCharacter(this.art);
     this.player.setMode('idle');
     this.particles.clear();
@@ -623,6 +658,7 @@ export class Game {
     this.goMs = Infinity;
     this.deadMs = 0;
     this.pendingResults = null;
+    this.resultsMs = 0;
     this.sound.play('appear');
     this.sound.duck(1, 1);
   }
@@ -632,7 +668,7 @@ export class Game {
     const race = this.race!;
     const remaining = race.startAtLocal - now;
     if (remaining > 0) {
-      const n = Math.min(5, Math.ceil(remaining / 1000));
+      const n = Math.min(COUNTDOWN_MS / 1000, Math.ceil(remaining / 1000));
       if (n !== this.countdownShown) {
         this.countdownShown = n;
         this.mpUi.showCountdown(String(n));
@@ -644,6 +680,8 @@ export class Game {
     this.player.setMode('fly');
     for (const r of this.remoteViews.values()) r.view.setMode('fly');
     this.input.clear();
+    // Joined mid-race: no "JÁ!".
+    if (race.spectator && remaining < -GO_MS) return;
     this.goMs = 0;
     this.mpUi.showCountdown(pt.go);
     this.sound.play('hop');
@@ -674,8 +712,44 @@ export class Game {
       this.goMs += dt;
       if (this.goMs >= GO_MS) this.mpUi.showCountdown(null);
     }
-    // Results: after your own death fall has played (or at once if the server ended it first).
-    if (this.pendingResults && (w.alive || this.deadMs >= CRASH_MS)) this.toPodium();
+    // Dead (after the fall) or not racing: watch a living player; a tap switches to the next.
+    const watching = this.watching;
+    if (!w.alive) {
+      const pressed = this.input.consumeUpTo(now);
+      if (watching) {
+        race.ensureWatch(now);
+        if (pressed) this.watch(1);
+        this.mpUi.showSpectate(race.watched?.name ?? null, race.spectator);
+      }
+    }
+    // Results: after your own death fall has played (or at once if the server ended it first),
+    // and a moment after the end when watching so the last death is seen.
+    if (this.pendingResults) {
+      this.resultsMs += dt;
+      if ((w.alive || this.deadMs >= CRASH_MS) && (!watching || this.resultsMs >= RESULTS_AFTER_WATCH_MS)) this.toPodium(false);
+    }
+  }
+
+  /** Racing and watching others: after your death fall, or all race long when not racing. */
+  private get watching(): boolean {
+    const race = this.race;
+    return this.state === 'mpRacing' && !!race && !race.world.alive && (race.spectator || this.deadMs >= CRASH_MS);
+  }
+
+  private watch(dir: 1 | -1): void {
+    if (this.watching && this.race?.watchNext(dir)) this.sound.play('ui_tap');
+  }
+
+  /** "NAME ENTROU" for players who join the room during a race. */
+  private announceJoins(): void {
+    const players = this.session?.room?.players ?? [];
+    const fresh = players.filter((p) => !this.knownIds.has(p.id));
+    for (const p of players) this.knownIds.add(p.id);
+    if (!fresh.length || !this.race || (this.state !== 'mpRacing' && this.state !== 'mpCountdown')) return;
+    const l = this.stage.layout;
+    const top = -l.topExtra + Math.max(4, Math.ceil(this.ui.safeTopLp()) + 2);
+    const y = top + NamesBar.height(this.race.names().length) + 36;
+    this.mpUi.toast(fresh.map((p) => `${p.name} ${pt.joined}`).join(', '), y, JOIN_TOAST_MS);
   }
 
   /** Juice for one own tick in a race (the race itself runs in MpRace). */
@@ -699,26 +773,109 @@ export class Game {
 
   private hudScore = 0;
 
-  private toPodium(): void {
+  /**
+   * The results screen: chart rows from the last place up (one a second), then the winner
+   * celebrating for CELEBRATE_MS, then the play-again vote. `revealed` skips to the vote.
+   */
+  private toPodium(revealed: boolean): void {
     this.set('podium');
-    this.mpUi.showCountdown(null);
+    this.mpUi.hideAll();
+    this.ranking = this.pendingResults ?? this.session?.ranking ?? [];
+    this.pendingResults = null;
+    this.race = null;
+    this.remoteViews.clear();
     this.player.hidden = true;
+    this.particles.clear();
+    this.world = createWorld({ seed: 1, assist: false, easyStart: false });
+    this.winnerViews = this.ranking.filter((r) => r.place === 1).slice(0, 3).map((r) => {
+      const v = new PlayerView();
+      v.setCharacter(this.arts.get(r.characterId) ?? this.art);
+      v.setMode('idle');
+      return v;
+    });
+    this.revealOffset = revealed ? this.revealTimes().vote : 0;
+    this.reveal = this.revealAt(this.revealOffset);
+    this.confettiMs = 0;
     this.showPodiumUi();
-    const me = this.pendingResults?.find((r) => r.id === this.session?.myId);
-    if (me?.place === 1) this.sound.play('new_best');
+  }
+
+  /** When the winner shows and when the vote shows (ms on the results screen). */
+  private revealTimes(): { winner: number; vote: number } {
+    const losers = this.ranking.filter((r) => r.place > 1).length;
+    const winner = REVEAL_START_MS + losers * REVEAL_STEP_MS;
+    return { winner, vote: winner + CELEBRATE_MS };
+  }
+
+  private revealAt(t: number): RevealState {
+    const n = this.ranking.length;
+    const { winner, vote } = this.revealTimes();
+    const rows = t >= winner ? n : t < REVEAL_START_MS ? 0 : Math.floor((t - REVEAL_START_MS) / REVEAL_STEP_MS) + 1;
+    return { rows, winner: t >= winner, vote: t >= vote };
+  }
+
+  /** Results screen, every frame: the reveal steps, their sounds, confetti and the vote countdown. */
+  private framePodium(now: number, dt: number): void {
+    const t = this.stateMs + this.revealOffset;
+    const r = this.revealAt(t);
+    const was = this.reveal;
+    if (r.rows !== was.rows || r.winner !== was.winner || r.vote !== was.vote) {
+      this.reveal = r;
+      this.mpUi.setReveal(r);
+      if (r.winner && !was.winner) {
+        this.sound.play('milestone');
+        if (this.ranking.some((e) => e.place === 1 && e.id === this.session?.myId)) this.sound.play('new_best');
+        for (const v of this.winnerViews) v.setMode('celebrate');
+        this.confettiMs = CONFETTI_EVERY_MS;
+      } else if (r.rows !== was.rows) this.sound.play('ui_tap');
+      if (r.vote && !was.vote) {
+        for (const v of this.winnerViews) v.setMode('idle');
+        this.mpUi.updateResults(this.resultsData(now));
+      }
+    }
+    if (r.winner && !r.vote) {
+      this.confettiMs += dt;
+      if (this.confettiMs >= CONFETTI_EVERY_MS) {
+        this.confettiMs = 0;
+        this.particles.confettiBurst(Math.round(this.stage.layout.viewW / 2), RESULTS_CHAR_FEET - 50, this.reducedMotion);
+      }
+    }
+    if (r.vote) this.mpUi.setResultsStatus(this.voteStatus(now));
+    for (const v of this.winnerViews) v.update(dt, false);
+  }
+
+  /** The vote line: the countdown once 2+ voted, else what you're waiting for. */
+  private voteStatus(now: number): string | null {
+    const s = this.session;
+    const players = s?.room?.players ?? [];
+    if (players.length < 2) return pt.needPlayers;
+    const voters = players.filter((p) => p.ready).length;
+    const at = s?.againAtLocal ?? null;
+    if (voters >= 2 && at !== null && at > now) return `${pt.startsIn} ${Math.ceil((at - now) / 1000)}`;
+    return s?.me?.ready ? pt.waitingOther : pt.playAgainAsk;
+  }
+
+  private resultsData(now: number): ResultsData {
+    const s = this.session;
+    return {
+      myId: s?.myId ?? '', ranking: this.ranking, players: s?.room?.players ?? [], chat: s?.chat ?? [],
+      voted: s?.me?.ready ?? false, status: this.voteStatus(now),
+    };
   }
 
   private showPodiumUi(): void {
-    const s = this.session;
-    this.mpUi.showPodium({ myId: s?.myId ?? '', ranking: this.pendingResults ?? s?.ranking ?? [], chat: s?.chat ?? [] });
+    this.mpUi.showResults(this.resultsData(performance.now()), this.reveal);
   }
 
-  /** Draws the other racers as black shadows (behind you), interpolated a little in the past. */
-  private drawRemotes(cp: { draw: Draw2D; scale: number }, now: number, countdown: boolean): void {
+  /**
+   * Draws the other racers, interpolated a little in the past: as black shadows behind you
+   * while you fly, and only the one you watch, in colour with its name, once you're out.
+   */
+  private drawRemotes(d: Draw2D, cp: { draw: Draw2D; scale: number }, now: number, countdown: boolean): void {
     const race = this.race;
     if (!race) return;
     const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
     const t = race.clock(now) - REMOTE_DELAY_TICKS;
+    const watching = !countdown && this.watching;
     for (const r of race.remotes.values()) {
       const rv = this.remoteViews.get(r.id);
       if (!rv) continue;
@@ -728,12 +885,26 @@ export class Game {
         rv.hops = r.hops;
         rv.view.hop();
       }
-      if (!r.alive && !r.deathShown) {
+      // The death plays when the drawn (delayed) player reaches its last snapshot.
+      const last = r.snaps[r.snaps.length - 1];
+      if (!r.alive && !r.deathShown && (!last || last.alive || t >= last.tick)) {
         r.deathShown = true;
         rv.view.die(y, true);
       }
-      rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0, { layer: L.player - 0.5, alpha: SHADOW_ALPHA, tint: 0x000000 });
+      if (!watching) {
+        rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0, { layer: L.player - 0.5, alpha: SHADOW_ALPHA, tint: 0x000000 });
+      } else if (r.id === race.watchId) {
+        rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0);
+        if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12);
+      }
     }
+  }
+
+  /** A name centred over the player column, white with a black outline. */
+  private drawLabel(d: Draw2D, text: string, y: number): void {
+    const x = Math.round(PLAYER_X - this.font.width(text) / 2);
+    for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, text, x + ox, y + oy, 1, 'black');
+    this.font.drawGL(d, L.hud + 0.5, text, x, y, 1, 'white');
   }
 
   /** A small white arrow above your own head, so you can find yourself among the shadows. */
@@ -820,6 +991,7 @@ export class Game {
       case 'mpMenu':
       case 'lobby':
       case 'podium':
+        if (this.state === 'podium') this.framePodium(now, dt);
         this.cosmeticScroll += (72 / 1000) * dt * (this.reducedMotion ? 0.5 : 1);
         if (!this.reducedMotion) this.ui.bobLogo(Math.round(Math.sin((now / 1000) * Math.PI) * 2));
         break;
@@ -932,17 +1104,28 @@ export class Game {
       this.player.draw(cp, cx, cy, 0, { zoom: 2, layer: L.player });
       const top = cy + FEET_DY * 2;
       for (let k = 0; k < 3; k++) d.spriteTL(L.ground, this.titleGrass[k], cx - 48 + k * 32, top, { scale: 2 });
-    } else if (this.state === 'mpMenu' || this.state === 'podium') {
-      // No character on these screens.
+    } else if (this.state === 'mpMenu') {
+      // No character on this screen.
+    } else if (this.state === 'podium') {
+      // The winner(s), side by side, from the winner reveal on.
+      if (this.reveal.winner) {
+        const k = this.winnerViews.length;
+        this.winnerViews.forEach((pv, i) => {
+          const x = Math.round(v.viewW / 2 + (i - (k - 1) / 2) * 56);
+          pv.draw(cp, x, RESULTS_CHAR_FEET - FEET_DY, 0, { still: this.reducedMotion });
+        });
+      }
     } else if (this.state === 'lobby') {
       this.player.draw(cp, Math.round(v.viewW / 2), LOBBY_CHAR_FEET - FEET_DY, 0);
     } else if (this.state === 'mpCountdown') {
       const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
-      this.drawRemotes(cp, now, true);
-      this.player.draw(cp, PLAYER_X, PLAYER_START_Y + bob, 0);
-      this.drawMarker(d, PLAYER_START_Y + bob);
+      this.drawRemotes(d, cp, now, true);
+      if (!this.race?.spectator) {
+        this.player.draw(cp, PLAYER_X, PLAYER_START_Y + bob, 0);
+        this.drawMarker(d, PLAYER_START_Y + bob);
+      }
     } else if (this.state === 'mpRacing') {
-      this.drawRemotes(cp, now, false);
+      this.drawRemotes(d, cp, now, false);
       const y = w.alive ? w.prevY + (w.y - w.prevY) * alpha : w.y;
       this.player.draw(cp, PLAYER_X, y, w.vy);
       if (w.alive) this.drawMarker(d, y);
@@ -964,10 +1147,14 @@ export class Game {
       this.hud.draw(d, v, w.score, this.ui.safeTopLp(), this.reducedMotion);
     }
     // Multiplayer: every racer's name (green alive, grey dead), your score under them.
+    // While watching, the score is the watched player's.
     if (mpRun && this.race) {
-      const names = this.race.names();
+      const race = this.race;
+      const names = race.names();
       this.names.draw(d, v, names, this.ui.safeTopLp());
-      this.hud.draw(d, v, this.race.score, this.ui.safeTopLp(), this.reducedMotion, NamesBar.height(names.length) + 2);
+      const watched = this.watching ? race.watched : null;
+      const score = watched ? race.remoteScoreAt(watched, race.clock(now) - REMOTE_DELAY_TICKS) : race.score;
+      this.hud.draw(d, v, score, this.ui.safeTopLp(), this.reducedMotion, NamesBar.height(names.length) + 2);
     }
     // Death flash: 15 % white, fading over 100 ms.
     if (this.flashMs < 100) fullscreenRect(d, v, 0xffffff, 0.15 * (1 - this.flashMs / 100));
@@ -1010,7 +1197,9 @@ export class Game {
       state: this.state, score: this.world.score, tick: this.world.tick, alive: this.world.alive, y: this.world.y,
       character: this.character.id, draws: this.draw.drawCalls + this.drawHd.drawCalls + 1, hiddenAt: this.hiddenAt,
       room: this.session?.room ?? null, me: this.session?.myId ?? null, seed: this.race?.seed ?? null,
-      ranking: this.pendingResults,
+      ranking: this.pendingResults ?? (this.state === 'podium' ? this.ranking : null),
+      watching: this.watching ? this.race?.watchId ?? null : null, spectator: this.race?.spectator ?? false,
+      reveal: this.state === 'podium' ? this.reveal : null,
     };
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RoomCore, rank, type Conn } from '../server/src/roomCore';
-import { COUNTDOWN_MS, MAX_PLAYERS, SILENCE_MS, START_MARGIN_MS, type ServerMsg } from '../src/net/protocol';
+import { AGAIN_WAIT_MS, COUNTDOWN_MS, MAX_PLAYERS, SILENCE_MS, START_MARGIN_MS, type ServerMsg } from '../src/net/protocol';
 import { cleanChat, cleanCode, cleanName, filterTyping } from '../src/net/text';
 
 class FakeConn implements Conn {
@@ -122,17 +122,40 @@ describe('room race', () => {
     return s;
   }
 
-  it('sends one seed and start time to everyone and refuses joiners', () => {
-    const { room, conns, now } = race(3);
+  it('sends one seed and start time to everyone', () => {
+    const { conns, now } = race(3);
     const starts = conns.map((c) => c.last('start')!);
     expect(new Set(starts.map((s) => s.seed)).size).toBe(1);
     expect(starts[0].startAt).toBe(now() + START_MARGIN_MS + COUNTDOWN_MS);
-    const c = new FakeConn();
-    expect(room.join(c, { t: 'hello', clientId: 'late', name: 'tarde', characterId: 'bia' })).toBeNull();
-    expect(c.last('error')?.code).toBe('IN_PROGRESS');
+    expect(COUNTDOWN_MS).toBe(3000);
   });
 
-  it('runs until the last one dies, ranks by death tick, then returns to the lobby', () => {
+  it('lets a player join mid-race to watch, shown as waiting to the others', () => {
+    const { room, conns, ids } = race(2);
+    const c = new FakeConn();
+    const id = room.join(c, { t: 'hello', clientId: 'late', name: 'tarde', characterId: 'bia' })!;
+    expect(id).not.toBeNull();
+    const w = c.last('welcome')!;
+    expect(w.race?.seed).toBe(conns[0].last('start')!.seed);
+    expect(w.race?.racers.map((p) => p.id)).toEqual(ids);
+    const me = conns[0].last('room')!.room.players.find((p) => p.id === id)!;
+    expect(me.racing).toBe(false);
+    expect(me.alive).toBe(false);
+    // The race still ends when the racers are out.
+    room.message(ids[0], { t: 'died', tick: 10, score: 0 });
+    room.message(ids[1], { t: 'died', tick: 20, score: 0 });
+    expect(room.phase).toBe('results');
+    expect(c.last('results')!.ranking.map((r) => r.id)).toEqual([ids[1], ids[0]]);
+  });
+
+  it('counts a racer who reloads mid-race as dead', () => {
+    const { room, ids } = race(2);
+    room.join(new FakeConn(), { t: 'hello', clientId: 'c1', name: 'volta', characterId: 'bia' });
+    expect(room.deathTicks()[ids[1]]).not.toBe(Infinity);
+    expect(room.phase).toBe('racing');
+  });
+
+  it('runs until the last one dies, ranks by death tick, then shows the results', () => {
     const { room, conns, ids, advance } = race(4);
     advance(START_MARGIN_MS + COUNTDOWN_MS + 10_000);
     room.message(ids[1], { t: 'died', tick: 100, score: 3 });
@@ -143,7 +166,9 @@ describe('room race', () => {
     const res = conns[0].last('results')!.ranking;
     expect(res.map((r) => [r.id, r.place])).toEqual([[ids[0], 1], [ids[2], 2], [ids[3], 2], [ids[1], 4]]);
     expect(res[0].name).toBe('JOGADOR 0');
-    expect(room.phase).toBe('lobby');
+    expect(res[0].characterId).toBe('bia');
+    expect(room.phase).toBe('results');
+    expect(room.ranking).toEqual(res);
     expect(conns[0].last('room')!.room.players.every((p) => !p.ready)).toBe(true);
   });
 
@@ -168,18 +193,104 @@ describe('room race', () => {
     const { room, conns, ids, advance } = race(2);
     advance(START_MARGIN_MS + COUNTDOWN_MS + 100);
     room.message(ids[0], { t: 'state', tick: 6, y: 150, vy: -2, alive: true, score: 0 });
-    room.message(ids[1], { t: 'state', tick: 6, y: 170, vy: 1, alive: true, score: 0 });
+    room.message(ids[1], { t: 'state', tick: 6, y: 170, vy: 1, alive: true, score: 2 });
     room.flush();
-    expect(conns[0].last('states')!.list.map((s) => s.y)).toEqual([150, 170]);
+    expect(conns[0].last('states')!.list.map((s) => [s.y, s.score])).toEqual([[150, 0], [170, 2]]);
+  });
+});
+
+describe('play again', () => {
+  /** A finished race: n players on the results screen. */
+  function results(n: number) {
+    const s = setup(n);
+    readyAll(s.room, s.ids);
+    s.room.message(s.ids[0], { t: 'start' });
+    s.advance(START_MARGIN_MS + COUNTDOWN_MS + 1000);
+    s.ids.forEach((id, k) => s.room.message(id, { t: 'died', tick: 10 + k, score: k }));
+    expect(s.room.phase).toBe('results');
+    const vote = (k: number, v = true) => s.room.message(s.ids[k], { t: 'ready', ready: v });
+    return { ...s, vote };
+  }
+
+  it('starts at once when everyone votes', () => {
+    const { room, conns, ids, vote } = results(3);
+    vote(0);
+    vote(1);
+    expect(room.phase).toBe('results');
+    vote(2);
+    expect(room.phase).toBe('racing');
+    expect(conns[0].last('start')!.racers.map((p) => p.id)).toEqual(ids);
+  });
+
+  it('starts with the voters AGAIN_WAIT_MS after the first vote; the others watch', () => {
+    const { room, conns, ids, vote, advance, now } = results(3);
+    vote(1);
+    expect(conns[0].last('room')!.room.againAt).toBe(now() + AGAIN_WAIT_MS);
+    advance(4000);
+    vote(2);
+    advance(AGAIN_WAIT_MS - 4000 - 100);
+    room.flush();
+    expect(room.phase).toBe('results');
+    advance(100);
+    room.flush();
+    expect(room.phase).toBe('racing');
+    expect(conns[0].last('start')!.racers.map((p) => p.id)).toEqual([ids[1], ids[2]]);
+    const p0 = conns[0].last('room')!.room.players.find((p) => p.id === ids[0])!;
+    expect(p0.racing).toBe(false);
+    // The racers' race ends without the one who sat out, who can vote next time.
+    room.message(ids[1], { t: 'died', tick: 5, score: 0 });
+    room.message(ids[2], { t: 'died', tick: 6, score: 0 });
+    expect(room.phase).toBe('results');
+    expect(room.ranking.map((r) => r.id)).toEqual([ids[2], ids[1]]);
+  });
+
+  it('needs two voters, even after the wait', () => {
+    const { room, vote, advance } = results(3);
+    vote(0);
+    advance(AGAIN_WAIT_MS + 5000);
+    room.flush();
+    expect(room.phase).toBe('results');
+    vote(2); // past the deadline: starts with the two voters
+    expect(room.phase).toBe('racing');
+  });
+
+  it('clears the wait when every vote is taken back', () => {
+    const { room, conns, vote } = results(2);
+    vote(0);
+    expect(conns[1].last('room')!.room.againAt).not.toBeNull();
+    vote(0, false);
+    expect(conns[1].last('room')!.room.againAt).toBeNull();
+    expect(room.phase).toBe('results');
+  });
+
+  it('starts when a player who has not voted leaves', () => {
+    const { room, ids, vote } = results(3);
+    vote(0);
+    vote(1);
+    room.leave(ids[2]);
+    expect(room.phase).toBe('racing');
+  });
+
+  it('shows the results to a player who joins then, who can vote', () => {
+    const { room, vote } = results(2);
+    const c = new FakeConn();
+    const id = room.join(c, { t: 'hello', clientId: 'new', name: 'novo', characterId: 'biel' })!;
+    expect(c.last('welcome')!.ranking?.length).toBe(2);
+    vote(0);
+    vote(1);
+    expect(room.phase).toBe('results'); // the newcomer hasn't voted
+    room.message(id, { t: 'ready', ready: true });
+    expect(room.phase).toBe('racing');
+    expect(c.last('start')!.racers.map((p) => p.id)).toContain(id);
   });
 });
 
 describe('rank', () => {
   it('shares places on the same death tick', () => {
     const r = rank([
-      { id: 'a', name: 'A', deathTick: 10, score: 0 },
-      { id: 'b', name: 'B', deathTick: 50, score: 2 },
-      { id: 'c', name: 'C', deathTick: 50, score: 2 },
+      { id: 'a', name: 'A', characterId: 'bia', deathTick: 10, score: 0 },
+      { id: 'b', name: 'B', characterId: 'bia', deathTick: 50, score: 2 },
+      { id: 'c', name: 'C', characterId: 'bia', deathTick: 50, score: 2 },
     ]);
     expect(r.map((e) => `${e.id}${e.place}`)).toEqual(['b1', 'c1', 'a3']);
   });

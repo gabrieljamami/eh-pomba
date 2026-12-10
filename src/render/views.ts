@@ -240,7 +240,11 @@ function frameAt(a: Anim, ms: number, loop: boolean): Frame {
   return a.frames[a.seq[k]];
 }
 
-export type PlayerMode = 'idle' | 'fly' | 'dead';
+export type PlayerMode = 'idle' | 'fly' | 'dead' | 'celebrate';
+
+/** Celebrate mode: one bounce every CELEBRATE_MS, CELEBRATE_HEIGHT lp high. */
+const CELEBRATE_MS = 500;
+const CELEBRATE_HEIGHT = 12;
 
 export class PlayerView {
   art!: CharacterArt;
@@ -304,7 +308,7 @@ export class PlayerView {
    * the sim (interpolated); y is the hitbox centre. Frames are anchored bottom-centre on the feet
    * line (FEET_DY below y, ×zoom) and snapped to whole device pixels.
    */
-  draw(p: CharPass, x: number, y: number, vy: number, o: { zoom?: number; layer?: number; alpha?: number; tint?: number } = {}): void {
+  draw(p: CharPass, x: number, y: number, vy: number, o: { zoom?: number; layer?: number; alpha?: number; tint?: number; still?: boolean } = {}): void {
     if (this.hidden) return;
     const a = this.art;
     const zoom = o.zoom ?? 1;
@@ -317,6 +321,20 @@ export class PlayerView {
     let cy = y;
     if (this.mode === 'idle') {
       f = frameAt(a.idle, this.t, true);
+    } else if (this.mode === 'celebrate') {
+      // Bounces in place playing its hop (still: reduced motion, the hop pose without bouncing).
+      const dj = a.doubleJump ?? a.jump ?? a.idle;
+      anim = dj;
+      const ph = (this.t % CELEBRATE_MS) / CELEBRATE_MS;
+      f = frameAt(dj, this.t, true);
+      if (!o.still) {
+        cy = y - Math.round(Math.sin(ph * Math.PI) * CELEBRATE_HEIGHT * (o.zoom ?? 1));
+        // Squash on landing.
+        if (ph > 0.9 || ph < 0.06) {
+          sx = 1.15;
+          sy = 0.85;
+        }
+      }
     } else if (this.mode === 'fly') {
       // Rotation from vy, smoothed (visual only).
       const k = (vy - FLAP_IMPULSE) / (TERMINAL_VY - FLAP_IMPULSE);
@@ -527,6 +545,9 @@ export class Hud {
 /** Multiplayer: every racer's name at the top, green while alive and grey once dead. */
 export const NAME_ALIVE = 0x6cc33f;
 export const NAME_DEAD = 0x8a8a8a;
+/** Players waiting for the next round. */
+export const NAME_WAITING = 0x7fd0ff;
+export const NAME_WATCHED = 0xf6c343;
 const NAME_ROW = 13;
 
 export class NamesBar {
@@ -537,8 +558,11 @@ export class NamesBar {
     return Math.ceil(n / 2) * NAME_ROW;
   }
 
-  /** Draws the names in 2 columns; returns the bar's bottom y. Your own name gets a marker. */
-  draw(d: Draw2D, v: ViewCtx, names: { name: string; alive: boolean; me: boolean }[], safeTopLp: number): number {
+  /**
+   * Draws the names in 2 columns (green alive, grey dead, light blue waiting for the next round,
+   * gold the player you watch); returns the bar's bottom y. Your own name is underlined.
+   */
+  draw(d: Draw2D, v: ViewCtx, names: { name: string; state: 'alive' | 'dead' | 'waiting'; me: boolean; watched: boolean }[], safeTopLp: number): number {
     const top = -v.topExtra + Math.max(4, Math.ceil(safeTopLp) + 2);
     const colW = Math.floor(v.viewW / 2);
     names.forEach((n, i) => {
@@ -547,7 +571,7 @@ export class NamesBar {
       const label = n.name;
       const x = col * colW + 6;
       const y = top + row * NAME_ROW;
-      const c = n.alive ? NAME_ALIVE : NAME_DEAD;
+      const c = n.watched ? NAME_WATCHED : n.state === 'alive' ? NAME_ALIVE : n.state === 'waiting' ? NAME_WAITING : NAME_DEAD;
       const tint = { r: ((c >> 16) & 255) / 255, g: ((c >> 8) & 255) / 255, b: (c & 255) / 255 };
       for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, label, x + ox, y + oy, 1, 'black');
       this.font.drawGL(d, L.hud + 0.5, label, x, y, 1, 'white', tint);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TICK_MS } from '../src/config';
-import { MpRace } from '../src/mp/race';
+import { MpRace, REMOTE_DELAY_TICKS, WATCH_SWITCH_MS } from '../src/mp/race';
 import { ServerClock } from '../src/net/clock';
 import { createWorld, spectateStep, step } from '../src/sim/world';
 import { botRun } from '../src/sim/bot';
@@ -40,33 +40,80 @@ describe('server clock', () => {
 
 describe('race', () => {
   const racers = [
-    { id: 'p1', name: 'ANA', characterId: 'bia', ready: true, host: true, alive: true },
-    { id: 'p2', name: 'BETO', characterId: 'biel', ready: true, host: false, alive: true },
+    { id: 'p1', name: 'ANA', characterId: 'bia', ready: true, host: true, alive: true, racing: true },
+    { id: 'p2', name: 'BETO', characterId: 'biel', ready: true, host: false, alive: true, racing: true },
   ];
+  const three = [...racers, { id: 'p3', name: 'CAIO', characterId: 'bia', ready: true, host: false, alive: true, racing: true }];
 
   it('follows the shared clock, not frames, and spectates after death', () => {
     const race = new MpRace(42, 1000, racers, 'p1');
+    race.advance(1000 + 30 * TICK_MS + 1, () => false, () => {});
+    expect(race.world.tick).toBe(30);
+    expect(race.alive).toBe(true);
+    // No hops: dead in under 100 ticks, but the course keeps going with the clock, running
+    // REMOTE_DELAY_TICKS behind it once you're out (in step with the others drawn), and
+    // catching up at most 300 ticks per frame.
     race.advance(1000 + 100 * TICK_MS, () => false, () => {});
-    expect(race.world.tick).toBe(100);
-    // No hops: dead well before 10 s, but the course keeps going to the clock (catching up at
-    // most 300 ticks per frame).
-    race.advance(1000 + 600 * TICK_MS, () => false, () => {});
-    expect(race.world.tick).toBe(400);
-    race.advance(1000 + 600 * TICK_MS, () => false, () => {});
     expect(race.alive).toBe(false);
-    expect(race.world.tick).toBe(600);
-    expect(race.myDeathTick).toBeLessThan(600);
-    expect(race.names()).toEqual([{ name: 'ANA', me: true, alive: false }, { name: 'BETO', me: false, alive: true }]);
+    expect(race.myDeathTick).toBeLessThan(100 - REMOTE_DELAY_TICKS);
+    expect(race.world.tick).toBe(100 - REMOTE_DELAY_TICKS);
+    race.advance(1000 + 600 * TICK_MS, () => false, () => {});
+    expect(race.world.tick).toBe(100 - REMOTE_DELAY_TICKS + 300);
+    race.advance(1000 + 600 * TICK_MS, () => false, () => {});
+    expect(race.world.tick).toBe(600 - REMOTE_DELAY_TICKS);
+    expect(race.names()).toEqual([
+      { name: 'ANA', me: true, state: 'dead', watched: false },
+      { name: 'BETO', me: false, state: 'alive', watched: false },
+    ]);
   });
 
   it('interpolates other players between snapshots and counts hops', () => {
     const race = new MpRace(42, 0, racers, 'p1');
-    race.addStates([{ id: 'p2', tick: 10, y: 100, vy: 2, alive: true }]);
-    race.addStates([{ id: 'p2', tick: 14, y: 120, vy: -4, alive: true }]);
+    race.addStates([{ id: 'p2', tick: 10, y: 100, vy: 2, alive: true, score: 0 }]);
+    race.addStates([{ id: 'p2', tick: 14, y: 120, vy: -4, alive: true, score: 1 }]);
     const r = race.remotes.get('p2')!;
     expect(race.remoteAt(r, 12)!.y).toBe(110);
+    expect(race.remoteScoreAt(r, 12)).toBe(0);
+    expect(race.remoteScoreAt(r, 14)).toBe(1);
     expect(r.hops).toBe(1);
-    race.addStates([{ id: 'p2', tick: 18, y: 130, vy: 1, alive: false }]);
+    race.addStates([{ id: 'p2', tick: 18, y: 130, vy: 1, alive: false, score: 1 }]);
     expect(r.alive).toBe(false);
+  });
+
+  it('lets a player who is not racing watch from the start, on the shared clock', () => {
+    const race = new MpRace(42, 1000, racers, 'p9');
+    expect(race.spectator).toBe(true);
+    expect(race.alive).toBe(false);
+    expect(race.remotes.size).toBe(2);
+    race.advance(1000 + 200 * TICK_MS, () => true, () => {
+      throw new Error('a spectator never steps a player');
+    });
+    expect(race.world.tick).toBe(200 - REMOTE_DELAY_TICKS);
+    expect(race.myDeathTick).toBeNull();
+  });
+
+  it('switches the watched player over the living ones, and away from one who died', () => {
+    const race = new MpRace(42, 0, three, 'p1');
+    race.ensureWatch(0);
+    expect(race.watchId).toBe('p2');
+    expect(race.watchNext(1)).toBe(true);
+    expect(race.watchId).toBe('p3');
+    expect(race.watchNext(1)).toBe(true);
+    expect(race.watchId).toBe('p2'); // wraps, skipping yourself
+    expect(race.watchNext(-1)).toBe(true);
+    expect(race.watchId).toBe('p3');
+    race.addStates([{ id: 'p3', tick: 50, y: 100, vy: 0, alive: false, score: 2 }]);
+    race.ensureWatch(1000); // the death is shown for a moment first
+    expect(race.watchId).toBe('p3');
+    race.ensureWatch(1000 + WATCH_SWITCH_MS);
+    expect(race.watchId).toBe('p2');
+    expect(race.watchNext(1)).toBe(false); // nobody else alive
+    expect(race.names().find((n) => n.name === 'BETO')!.watched).toBe(true);
+  });
+
+  it('lists the players waiting for the next round after the racers', () => {
+    const race = new MpRace(42, 0, racers, 'p1');
+    race.setRoom([...racers, { id: 'p4', name: 'DUDA', characterId: 'bia', ready: false, host: false, alive: false, racing: false }]);
+    expect(race.names().map((n) => `${n.name}:${n.state}`)).toEqual(['ANA:alive', 'BETO:alive', 'DUDA:waiting']);
   });
 });

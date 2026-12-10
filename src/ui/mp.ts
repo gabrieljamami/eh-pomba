@@ -1,6 +1,7 @@
 /**
  * Multiplayer screens (GDD §9): the room menu (name, create, join by code), the lobby
- * (code, players, chat, character, ready, start, kick), the countdown and the podium.
+ * (code, players, chat, character, ready, start, kick), the countdown, the spectate bar, and
+ * the results (a bar chart revealed from last place, the winner, then the play-again vote).
  * Built from the Ui building blocks, laid out in lp on the 384 lp play height (the `at`
  * helper adds topExtra). Screens with text fields are built once and then updated in parts,
  * so a room update never closes the phone keyboard or loses what is being typed.
@@ -24,7 +25,9 @@ export interface MpHandlers {
   kick(id: string): void;
   chat(text: string): void;
   share(): void;
-  backToRoom(): void;
+  playAgain(): void;
+  watchPrev(): void;
+  watchNext(): void;
 }
 
 export interface MenuData {
@@ -45,10 +48,22 @@ export interface LobbyData {
   characterName(id: string): string;
 }
 
-export interface PodiumData {
+export interface ResultsData {
   myId: string;
   ranking: RankEntry[];
+  /** The room's players now: vote checks, and the ones not in the ranking listed below it. */
+  players: PlayerInfo[];
   chat: ChatMsg[];
+  voted: boolean;
+  status: string | null;
+}
+
+/** How much of the results is on screen. */
+export interface RevealState {
+  /** Chart rows shown, counted from the last place up. */
+  rows: number;
+  winner: boolean;
+  vote: boolean;
 }
 
 interface Field {
@@ -64,27 +79,41 @@ const PROW_H = 13;
 /** Chat and list line height (lp). */
 const ROW_H = 12;
 const CHAT_LINES = 5;
-const PODIUM_CHAT_LINES = 3;
-const PEDESTAL_W = 64;
-const PEDESTAL_BOTTOM = 150;
-const PEDESTALS = [
-  { place: 1, h: 64, color: '#F6C343' },
-  { place: 2, h: 50, color: '#C9D3DC' },
-  { place: 3, h: 38, color: '#D08A4E' },
-];
+const RESULTS_CHAT_LINES = 2;
+/** Where the results screen draws the winner (feet line, lp on the 384 lp play height). */
+export const RESULTS_CHAR_FEET = 104;
+/** Results layout (lp on the 384 lp play height). */
+const WINNER_NAME_Y = 26;
+const WINNER_SCORE_Y = RESULTS_CHAR_FEET + 4;
+const CHART_TOP = 124;
+const CHART_ROW = 12;
+const CHART_NAME_W = 82;
+const CHART_SCORE_W = 26;
+const STATUS_Y = 248;
+const RESULTS_CHAT_Y = 260;
+const BAR_GOLD = '#F6C343';
+const BAR_BLUE = '#5FB6E6';
 
 export class MpUi {
   private menu: HTMLDivElement;
   private lobby: HTMLDivElement;
   private countdown: HTMLDivElement;
-  private podium: HTMLDivElement;
+  private results: HTMLDivElement;
+  private spectate: HTMLDivElement;
+  private toastEl: HTMLDivElement;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private spectateKey = '';
   private nameField: Field | null = null;
   private codeField: Field | null = null;
   private chatField: Field | null = null;
   private menuStatus: HTMLDivElement | null = null;
   private menuButtons: HTMLButtonElement[] = [];
   private lobbyParts: { list: HTMLDivElement; chat: HTMLDivElement; hint: HTMLDivElement; status: HTMLDivElement; buttons: HTMLDivElement } | null = null;
-  private podiumChat: HTMLDivElement | null = null;
+  private resultsParts: {
+    rows: { el: HTMLDivElement; id: string; slot: HTMLSpanElement; bar: HTMLDivElement | null; w: number }[];
+    winner: HTMLDivElement; others: HTMLDivElement; vote: HTMLDivElement; status: HTMLDivElement; chat: HTMLDivElement; buttons: HTMLDivElement;
+  } | null = null;
+  private lastResults: ResultsData | null = null;
   private kickArmed: string | null = null;
   private last: LobbyData | null = null;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
@@ -97,8 +126,10 @@ export class MpUi {
     this.menu = el('div', 'screen', ui.root);
     this.lobby = el('div', 'screen', ui.root);
     this.countdown = el('div', 'screen', ui.root);
-    this.podium = el('div', 'screen', ui.root);
-    for (const s of [this.menu, this.lobby, this.countdown, this.podium]) s.hidden = true;
+    this.results = el('div', 'screen', ui.root);
+    this.spectate = el('div', 'screen', ui.root);
+    this.toastEl = el('div', 'screen', ui.root);
+    for (const s of [this.menu, this.lobby, this.countdown, this.results, this.spectate, this.toastEl]) s.hidden = true;
   }
 
   // -------------------------------------------------------------------------
@@ -381,69 +412,179 @@ export class MpUi {
   }
 
   // -------------------------------------------------------------------------
-  // Podium
+  // Spectate bar (after your death, or all race long for a player waiting for the next round)
   // -------------------------------------------------------------------------
 
-  showPodium(d: PodiumData): void {
-    const g = this.podium;
+  /** Shows ◀ ASSISTINDO name ▶ at the bottom (null hides it); a spectator also gets "VOCÊ JOGA NA PRÓXIMA". */
+  showSpectate(name: string | null, spectator: boolean): void {
+    const key = name === null ? '' : `${name}|${spectator}`;
+    if (key === this.spectateKey) return;
+    this.spectateKey = key;
+    const g = this.spectate;
+    g.hidden = name === null;
+    g.replaceChildren();
+    if (name === null) return;
+    const row = el('div', 'row spectate-row', g);
+    Object.assign(row.style, { position: 'absolute', left: '4px', right: '4px', bottom: 'calc(6px + var(--safe-bottom))' });
+    this.ui.packButton('previous', 2, pt.a11y.prevPlayer, this.h.watchPrev, row);
+    const mid = el('div', 'spectate-name', row);
+    mid.appendChild(this.label(pt.watching));
+    mid.appendChild(this.label(name, 2, { gold: true }));
+    this.ui.packButton('next', 2, pt.a11y.nextPlayer, this.h.watchNext, row);
+    if (spectator) {
+      const note = this.label(pt.nextRound);
+      Object.assign(note.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: 'calc(56px + var(--safe-bottom))' });
+      g.appendChild(note);
+    }
+  }
+
+  /** A one-line message for `ms`, `y` lp from the play top (e.g. "ANA ENTROU"). */
+  toast(text: string, y: number, ms = 2500): void {
+    const t = this.toastEl;
+    t.hidden = false;
+    t.replaceChildren(this.ui.at(this.label(text, 1, { gold: true, maxChars: 26 }), 'center', y));
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      t.hidden = true;
+    }, ms);
+  }
+
+  // -------------------------------------------------------------------------
+  // Results: bar chart, winner, play-again vote
+  // -------------------------------------------------------------------------
+
+  /** Builds the results screen (call again after a layout change); then setReveal / updateResults. */
+  showResults(d: ResultsData, reveal: RevealState): void {
+    const g = this.results;
     const typed = this.chatField?.get() ?? '';
     g.replaceChildren();
     g.hidden = false;
-    g.appendChild(this.ui.at(this.label(pt.results, 2), 'center', 8));
-
-    // Pedestals 2 | 1 | 3, each with the names of its place stacked above (ties share one; a
-    // place nobody holds, such as 3rd with two players or 2nd after a tie for 1st, is left out).
+    g.appendChild(this.ui.at(this.label(pt.results, 2), 'center', 4));
     const viewW = this.ui.lay.viewW;
-    const x0 = Math.round((viewW - (PEDESTAL_W * 3 + 8)) / 2);
-    const slots = [PEDESTALS[1], PEDESTALS[0], PEDESTALS[2]];
-    slots.forEach((ped, k) => {
-      const names = d.ranking.filter((r) => r.place === ped.place);
-      if (!names.length) return;
-      const x = x0 + k * (PEDESTAL_W + 4);
-      const top = PEDESTAL_BOTTOM - ped.h;
-      const block = el('div', 'pedestal', g);
-      Object.assign(block.style, { left: `${x}px`, width: `${PEDESTAL_W}px`, height: `${ped.h}px`, background: ped.color });
-      this.ui.at(block, x, top);
-      block.appendChild(this.label(String(ped.place), 2));
-      const stack = el('div', 'names', g);
-      for (const r of names) stack.appendChild(this.label(r.name, 1, { gold: r.id === d.myId }));
-      Object.assign(stack.style, { left: `${x + PEDESTAL_W / 2}px`, transform: 'translateX(-50%)' });
-      stack.style.position = 'absolute';
-      stack.style.top = `${top - 2 - names.length * ROW_H + this.ui.lay.topExtra}px`;
+
+    // The winner (ties: every first place), above the avatar the game draws at RESULTS_CHAR_FEET.
+    const first = d.ranking.filter((r) => r.place === 1);
+    const winner = el('div', 'winner', g);
+    const names = el('div', 'names', winner);
+    this.ui.at(names, 'center', WINNER_NAME_Y);
+    for (const r of first.slice(0, 3)) names.appendChild(this.label(r.name, first.length > 1 ? 1 : 2, { gold: true }));
+    const score = first[0]?.score ?? 0;
+    winner.appendChild(this.ui.at(this.label(`${score} ${pt.score}`, 1), 'center', WINNER_SCORE_Y));
+
+    // The chart: place 1 on top; bars sized by score.
+    const chart = el('div', 'chart', g);
+    this.ui.at(chart, 'center', CHART_TOP);
+    chart.style.width = `${viewW - 8}px`;
+    const barMax = viewW - 8 - 9 - CHART_NAME_W - CHART_SCORE_W - 12;
+    const max = Math.max(1, ...d.ranking.map((r) => r.score));
+    const rows = d.ranking.map((r) => {
+      const row = el('div', 'crow', chart);
+      row.style.height = `${CHART_ROW}px`;
+      const slot = el('span', 'slot', row);
+      const name = el('span', 'cname', row);
+      name.style.width = `${CHART_NAME_W}px`;
+      name.appendChild(this.label(r.name, 1, { gold: r.id === d.myId }));
+      const bar = el('div', 'bar', row);
+      bar.style.background = r.place === 1 ? BAR_GOLD : BAR_BLUE;
+      const w = Math.max(2, Math.round((r.score / max) * barMax));
+      row.appendChild(this.label(String(r.score), 1));
+      return { el: row, id: r.id, slot, bar, w };
     });
+    // Everyone else in the room (joined mid-race or sat it out): names only, shown with the vote.
+    const others = el('div', 'chart', g);
+    this.ui.at(others, 'center', CHART_TOP + d.ranking.length * CHART_ROW);
+    others.style.width = `${viewW - 8}px`;
 
-    // Everyone else, by place.
-    const rest = el('div', 'rest', g);
-    for (const r of d.ranking.filter((e) => e.place > 3).slice(0, 7)) {
-      rest.appendChild(this.label(`${r.place}. ${r.name}`, 1, { gold: r.id === d.myId }));
-    }
-    this.ui.at(rest, 'center', PEDESTAL_BOTTOM + 6);
-
-    this.podiumChat = el('div', '', g);
-    this.ui.at(this.podiumChat, 'center', 246);
-    this.chatField = this.chatInput(g, 246 + PODIUM_CHAT_LINES * ROW_H + 2);
+    const vote = el('div', '', g);
+    const status = el('div', 'status', vote);
+    this.ui.at(status, 'center', STATUS_Y);
+    const chat = el('div', '', vote);
+    this.ui.at(chat, 'center', RESULTS_CHAT_Y);
+    this.chatField = this.chatInput(vote, RESULTS_CHAT_Y + RESULTS_CHAT_LINES * ROW_H + 2);
     this.chatField.set(typed);
-    this.updatePodiumChat(d.chat, d.myId);
+    const buttons = el('div', 'row bottom-row', vote);
+    Object.assign(buttons.style, { position: 'absolute', left: '4px', right: '4px', bottom: 'calc(4px + var(--safe-bottom))' });
 
-    const back = this.ui.textButton(pt.backToRoom, this.h.backToRoom, g, { variant: 'go' });
-    Object.assign(back.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: 'calc(6px + var(--safe-bottom))' });
+    this.resultsParts = { rows, winner, others, vote, status, chat, buttons };
+    this.setReveal(reveal);
+    this.updateResults(d);
   }
 
-  updatePodiumChat(chat: ChatMsg[], myId: string): void {
-    if (!this.podiumChat || this.podium.hidden) return;
-    this.podiumChat.replaceChildren(this.chatLines(chat, myId, PODIUM_CHAT_LINES));
+  /** Shows the chart rows from the last place up, then the winner, then the vote. */
+  setReveal(r: RevealState): void {
+    const p = this.resultsParts;
+    if (!p) return;
+    const n = p.rows.length;
+    p.rows.forEach((row, k) => {
+      const shown = n - k <= r.rows;
+      row.el.style.visibility = shown ? 'visible' : 'hidden';
+      if (row.bar) row.bar.style.width = `${shown ? row.w : 0}px`;
+    });
+    p.winner.hidden = !r.winner;
+    p.vote.hidden = !r.vote;
+    p.others.hidden = !r.vote;
+    if (!r.vote) this.chatField?.input.blur();
   }
 
-  hidePodium(): void {
-    this.podium.hidden = true;
+  /** Refreshes the vote checks, the other players, the status, the chat and the vote button. */
+  updateResults(d: ResultsData): void {
+    this.lastResults = d;
+    const p = this.resultsParts;
+    if (!p || this.results.hidden) return;
+    const byId = new Map(d.players.map((q) => [q.id, q]));
+    for (const row of p.rows) {
+      const q = byId.get(row.id);
+      row.slot.replaceChildren();
+      if (q?.ready) row.slot.appendChild(sized(iconCanvas('tick'), 1));
+      row.el.classList.toggle('gone', !q);
+    }
+    p.others.replaceChildren();
+    for (const q of d.players.filter((x) => !d.ranking.some((r) => r.id === x.id))) {
+      const row = el('div', 'crow', p.others);
+      row.style.height = `${CHART_ROW}px`;
+      const slot = el('span', 'slot', row);
+      if (q.ready) slot.appendChild(sized(iconCanvas('tick'), 1));
+      row.appendChild(this.label(q.name, 1, { gold: q.id === d.myId }));
+    }
+    p.status.replaceChildren();
+    if (d.status) p.status.appendChild(this.label(d.status, 1, { gold: true }));
+    p.chat.replaceChildren(this.chatLines(d.chat, d.myId, RESULTS_CHAT_LINES));
+    p.buttons.replaceChildren();
+    this.ui.packButton('back', 2, pt.a11y.leave, this.h.leave, p.buttons);
+    const again = this.ui.textButton(pt.playAgain, this.h.playAgain, p.buttons, {
+      scale: 1, variant: d.voted ? 'go' : undefined, aria: d.voted ? pt.a11y.notPlayAgain : pt.playAgain,
+    });
+    again.setAttribute('aria-pressed', String(d.voted));
+    if (d.voted) again.prepend(sized(iconCanvas('tick'), 1));
+  }
+
+  /** Only the status line (the play-again countdown ticks every second). */
+  setResultsStatus(status: string | null): void {
+    const p = this.resultsParts;
+    if (!p || !this.lastResults || this.lastResults.status === status) return;
+    this.lastResults = { ...this.lastResults, status };
+    p.status.replaceChildren();
+    if (status) p.status.appendChild(this.label(status, 1, { gold: true }));
+  }
+
+  updateResultsChat(chat: ChatMsg[], myId: string): void {
+    if (!this.resultsParts || this.results.hidden) return;
+    this.resultsParts.chat.replaceChildren(this.chatLines(chat, myId, RESULTS_CHAT_LINES));
+  }
+
+  hideResults(): void {
+    this.results.hidden = true;
+    this.resultsParts = null;
     this.chatField?.input.blur();
   }
 
   hideAll(): void {
     this.hideMenu();
     this.hideLobby();
-    this.hidePodium();
+    this.hideResults();
+    this.showSpectate(null, false);
     this.showCountdown(null);
+    this.toastEl.hidden = true;
   }
 }
 

@@ -460,17 +460,59 @@ canvas#game {
   justify-content: center;
 }
 
-/* Podium */
-.pedestal {
-  position: absolute;
-  box-sizing: border-box;
-  border: 2px solid #2a1d1a;
-  box-shadow:
-    inset 2px 2px 0 rgba(255, 255, 255, 0.45),
-    inset -2px -2px 0 rgba(0, 0, 0, 0.25);
+/* Results: bar chart, spectate bar */
+.chart {
+  display: flex;
+  flex-direction: column;
+}
+.chart[hidden] {
+  display: none;
+}
+.crow {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 2px;
+  background: rgba(42, 29, 26, 0.35);
+}
+.crow:nth-child(even) {
+  background: rgba(42, 29, 26, 0.2);
+}
+.crow.gone {
+  opacity: 0.45;
+}
+.crow .slot {
   display: flex;
   justify-content: center;
-  padding-top: 2px;
+  width: 9px;
+  flex-shrink: 0;
+}
+.crow .cname {
+  display: flex;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.crow .text {
+  align-items: flex-start;
+}
+.bar {
+  box-sizing: border-box;
+  height: 8px;
+  flex-shrink: 0;
+  border: 1px solid #2a1d1a;
+  transition: width 0.3s ease-out;
+}
+.reduced .bar {
+  transition: none;
+}
+.spectate-row {
+  justify-content: space-between;
+}
+.spectate-name {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
 }
 .names,
 .rest {

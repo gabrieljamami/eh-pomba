@@ -6,11 +6,14 @@
  * leaves), names and chat filtered to the bitmap font, host-only kick (banned by clientId) and
  * start (everyone ready, at least MIN_PLAYERS_TO_START). Race: shared seed and start time, state
  * relayed in batches, a racer is dead when it says so, disconnects or goes silent for
- * SILENCE_MS. When nobody is alive: ranking by death tick (last to die wins), back to the lobby.
+ * SILENCE_MS. Players can join mid-race: they watch and play the next round. When nobody is
+ * alive: ranking by death tick (last to die wins) and the results phase, where players vote to
+ * play again. The next race starts when everyone voted, or AGAIN_WAIT_MS after the first vote
+ * with the voters only (at least MIN_PLAYERS_TO_START); the others watch it.
  */
 import { TICK_MS } from '../../src/config';
 import {
-  CHAT_BURST, CHAT_KEEP, CHAT_WINDOW_MS, CLOSE_ERROR, COUNTDOWN_MS, isCharacterId, MAX_PLAYERS,
+  AGAIN_WAIT_MS, CHAT_BURST, CHAT_KEEP, CHAT_WINDOW_MS, CLOSE_ERROR, COUNTDOWN_MS, isCharacterId, MAX_PLAYERS,
   MIN_PLAYERS_TO_START, SILENCE_MS, START_MARGIN_MS,
   type ChatMsg, type ClientMsg, type ErrorCode, type Phase, type PlayerInfo, type RankEntry,
   type RemoteState, type RoomInfo, type ServerMsg,
@@ -35,6 +38,7 @@ interface Player {
 interface Racer {
   id: string;
   name: string;
+  characterId: string;
   alive: boolean;
   deathTick: number;
   score: number;
@@ -54,6 +58,10 @@ export class RoomCore {
   private racers = new Map<string, Racer>();
   startAt = 0;
   seed = 0;
+  /** The last race's ranking (results phase), for players who join then. */
+  ranking: RankEntry[] = [];
+  /** Results phase: when the play-again wait ends (null until someone votes). */
+  againAt: number | null = null;
 
   constructor(
     readonly code: string,
@@ -81,8 +89,19 @@ export class RoomCore {
       players: this.players.map((p, i) => ({
         id: p.id, name: p.name, characterId: p.characterId, ready: p.ready, host: i === 0,
         alive: racing ? (this.racers.get(p.id)?.alive ?? false) : true,
+        racing: racing ? this.racers.has(p.id) : true,
       })),
+      againAt: this.phase === 'results' ? this.againAt : null,
     };
+  }
+
+  /** What a joiner needs besides the room: the race to watch, or the last results. */
+  private welcome(conn: Conn, id: string): void {
+    const room = this.info();
+    const extra = this.phase === 'racing'
+      ? { race: { seed: this.seed, startAt: this.startAt, racers: room.players.filter((p) => p.racing) } }
+      : this.phase === 'results' ? { ranking: this.ranking } : {};
+    conn.send({ t: 'welcome', you: id, room, chat: this.chat, ...extra });
   }
 
   private broadcast(msg: ServerMsg): void {
@@ -105,14 +124,16 @@ export class RoomCore {
     if (this.banned.has(msg.clientId)) return this.reject(conn, 'KICKED');
     const name = cleanName(msg.name);
     if (!name || !isCharacterId(msg.characterId)) return this.reject(conn, 'BAD_NAME');
-    if (this.phase !== 'lobby') return this.reject(conn, 'IN_PROGRESS');
-    // The same client reconnecting (e.g. a page reload) takes its old place.
+    // The same client reconnecting (e.g. a page reload) takes its old place. Mid-race its old
+    // run is over: it can't resume it, so it counts as dead now.
     const old = this.players.find((p) => p.clientId === msg.clientId);
     if (old) {
       old.conn.close(1000, 'replaced');
       Object.assign(old, { conn, name, characterId: msg.characterId, ready: false });
-      conn.send({ t: 'welcome', you: old.id, room: this.info(), chat: this.chat });
+      if (this.phase === 'racing') this.kill(old.id, null);
+      this.welcome(conn, old.id);
       this.broadcastRoom();
+      this.afterChange();
       return old.id;
     }
     if (this.players.length >= MAX_PLAYERS) return this.reject(conn, 'FULL');
@@ -120,7 +141,7 @@ export class RoomCore {
       id: `p${this.nextId++}`, clientId: msg.clientId, conn, name, characterId: msg.characterId, ready: false, chatTimes: [],
     };
     this.players.push(p);
-    conn.send({ t: 'welcome', you: p.id, room: this.info(), chat: this.chat });
+    this.welcome(conn, p.id);
     this.broadcastRoom();
     return p.id;
   }
@@ -132,8 +153,15 @@ export class RoomCore {
     if (conn && this.players[i].conn !== conn) return; // an old, replaced socket
     this.players.splice(i, 1);
     if (this.phase === 'racing') this.kill(id, null);
+    if (this.phase === 'results') this.updateAgainAt();
     this.broadcastRoom();
+    this.afterChange();
+  }
+
+  /** Re-checks the end of a race or the start of the next one after a change. */
+  private afterChange(): void {
     if (this.phase === 'racing') this.checkEnd();
+    else if (this.phase === 'results') this.tryAgain();
   }
 
   message(id: string, msg: ClientMsg): void {
@@ -151,6 +179,12 @@ export class RoomCore {
         if (this.phase === 'lobby' && p.ready !== msg.ready) {
           p.ready = msg.ready;
           this.broadcastRoom();
+        } else if (this.phase === 'results' && p.ready !== msg.ready) {
+          // The play-again vote.
+          p.ready = msg.ready;
+          this.updateAgainAt();
+          this.broadcastRoom();
+          this.tryAgain();
         }
         break;
       case 'chat': {
@@ -185,7 +219,7 @@ export class RoomCore {
         r.lastHeard = now;
         r.lastTick = Math.max(r.lastTick, Math.floor(msg.tick));
         r.score = Math.max(r.score, Math.floor(msg.score));
-        r.pending = { id, tick: Math.floor(msg.tick), y: msg.y, vy: msg.vy, alive: msg.alive };
+        r.pending = { id, tick: Math.floor(msg.tick), y: msg.y, vy: msg.vy, alive: msg.alive, score: r.score };
         if (!msg.alive) this.died(id, msg.tick, msg.score);
         break;
       }
@@ -206,20 +240,38 @@ export class RoomCore {
       && this.players.every((p) => p.ready);
   }
 
-  private startRace(): void {
+  /** Results phase: the wait starts with the first vote and is cleared when nobody has voted. */
+  private updateAgainAt(): void {
+    const votes = this.players.filter((p) => p.ready).length;
+    if (votes === 0) this.againAt = null;
+    else if (this.againAt === null) this.againAt = this.now() + AGAIN_WAIT_MS;
+  }
+
+  /** Results phase: starts the next race when everyone voted, or with the voters once the wait is over. */
+  private tryAgain(): void {
+    if (this.phase !== 'results') return;
+    const voters = this.players.filter((p) => p.ready);
+    if (voters.length < MIN_PLAYERS_TO_START) return;
+    const everyone = voters.length === this.players.length;
+    if (everyone || (this.againAt !== null && this.now() >= this.againAt)) this.startRace(voters);
+  }
+
+  private startRace(racers: Player[] = this.players): void {
     const now = this.now();
     this.phase = 'racing';
     this.seed = Math.floor(this.random() * 0x100000000) >>> 0;
     this.startAt = now + START_MARGIN_MS + COUNTDOWN_MS;
+    this.againAt = null;
     this.racers.clear();
-    for (const p of this.players) {
+    for (const p of racers) {
       this.racers.set(p.id, {
-        id: p.id, name: p.name, alive: true, deathTick: Infinity, score: 0,
+        id: p.id, name: p.name, characterId: p.characterId, alive: true, deathTick: Infinity, score: 0,
         lastHeard: this.startAt, lastTick: 0, pending: null,
       });
     }
+    for (const p of this.players) p.ready = false;
     const info = this.info();
-    this.broadcast({ t: 'start', seed: this.seed, startAt: this.startAt, racers: info.players });
+    this.broadcast({ t: 'start', seed: this.seed, startAt: this.startAt, racers: info.players.filter((p) => p.racing) });
     this.broadcastRoom();
   }
 
@@ -248,6 +300,7 @@ export class RoomCore {
 
   /** Called every STATE_INTERVAL_MS: relays pending states and enforces the silence timeout. */
   flush(): void {
+    if (this.phase === 'results') this.tryAgain();
     if (this.phase !== 'racing') return;
     const list: RemoteState[] = [];
     for (const r of this.racers.values()) {
@@ -275,7 +328,9 @@ export class RoomCore {
     if (this.phase !== 'racing') return;
     for (const r of this.racers.values()) if (r.alive) return;
     const ranking = rank([...this.racers.values()]);
-    this.phase = 'lobby';
+    this.phase = 'results';
+    this.ranking = ranking;
+    this.againAt = null;
     this.racers.clear();
     for (const p of this.players) p.ready = false;
     this.broadcast({ t: 'results', ranking });
@@ -291,11 +346,12 @@ export class RoomCore {
 }
 
 /** Last to die first; the same death tick shares a place (score breaks nothing: same course). */
-export function rank(racers: { id: string; name: string; deathTick: number; score: number }[]): RankEntry[] {
+export function rank(racers: { id: string; name: string; characterId: string; deathTick: number; score: number }[]): RankEntry[] {
   const sorted = [...racers].sort((a, b) => b.deathTick - a.deathTick || b.score - a.score);
   return sorted.map((r) => ({
     id: r.id,
     name: r.name,
+    characterId: r.characterId,
     place: 1 + sorted.filter((o) => o.deathTick > r.deathTick).length,
     score: r.score,
   }));

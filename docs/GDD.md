@@ -278,11 +278,14 @@ stateDiagram-v2
     Title --> Ready: UM JOGADOR / tap character
     Title --> MpMenu: MULTIJOGADOR
     MpMenu --> Lobby: CRIAR SALA / ENTRAR (code)
+    MpMenu --> MpRacing: ENTRAR mid-race (watch, play the next round)
+    MpMenu --> Podium: ENTRAR on the results screen
     Lobby --> MpMenu: back / kicked / connection lost
     Lobby --> MpCountdown: host taps INICIAR (all ready, ≥ 2 players)
-    MpCountdown --> MpRacing: shared start time (5 s)
+    MpCountdown --> MpRacing: shared start time (3 s)
     MpRacing --> Podium: everyone dead (results from the server)
-    Podium --> Lobby: VOLTAR À SALA
+    Podium --> MpCountdown: everyone voted JOGAR DE NOVO, or 10 s after the first vote
+    Podium --> MpMenu: back / connection lost
     Ready --> Playing: first tap (hops)
     Playing --> Crashing: collision
     Playing --> Paused: app hidden / blur
@@ -328,11 +331,13 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 | | Character | Your character at 1× with ◀ ▶ arrows. Characters may repeat. |
 | | Status | "PRECISA DE 2 JOGADORES", "AGUARDANDO TODOS PRONTOS" or "AGUARDANDO O ANFITRIÃO". |
 | | Buttons | Back, **PRONTO** (toggle, green with a check when on), **INICIAR** (host only; enabled when everyone, host included, is ready and there are ≥ 2 players). |
-| **Countdown** | Digits | 5 → 1 at 4× (one `ui_tap` each), then "JÁ!". Every racer hovers at the start: yours in colour with a white marker above the head, the others as black shadows. |
+| **Countdown** | Digits | 3 → 1 at 4× (one `ui_tap` each), then "JÁ!". Every racer hovers at the start: yours in colour with a white marker above the head, the others as black shadows. |
 | **Race** | Names bar | Every racer's name at the top in 2 columns: **green** alive, **grey** dead, yours underlined. Your score sits under it. |
-| | Others | Black shadows at 55 % opacity behind your character, drawn ~200 ms in the past and interpolated. No player-player collision. No pause: a hidden tab keeps the clock and dies. After you die the course keeps scrolling so you can watch. |
-| **Podium** | Pedestals | 2nd \| 1st \| 3rd with the **player names** above (yours in gold; ties share a place). Places 4+ listed below. Last to die = 1st. |
-| | Chat + back | The room chat, and **VOLTAR À SALA** → Lobby (ready cleared for everyone). |
+| | Others | Black shadows at 55 % opacity behind your character, drawn ~200 ms in the past and interpolated. No player-player collision. No pause: a hidden tab keeps the clock and dies. |
+| | Watching | After your death fall (600 ms), the shadows go away and you watch **one** living player in full colour with their name above the head; the course then runs ~200 ms behind the clock so it lines up with them. Your score line shows theirs, and their name is gold in the names bar. ◀ ▶ at the bottom ("ASSISTINDO" + name) or a tap anywhere switches player. When the watched player dies, their fall plays and it moves to the next living one after 1 s. |
+| | Late joiners | Players who join mid-race (or sat the round out) watch it from the start, with "VOCÊ JOGA NA PRÓXIMA" above the ◀ ▶ bar. The racers see them in **light blue** in the names bar and a "NOME ENTROU" line for 2.5 s. |
+| **Results** | Reveal | "RESULTADO", then a horizontal bar chart of everyone's score (place 1 on top, bar length ∝ score, gold for 1st, blue for the rest, the score after the bar, your name in gold). After 0.5 s the rows appear from the **last place up, one a second**. Then the winner(s) (last to die; ties share a place): name at 2× in gold, "N PONTOS" and the character bouncing with confetti for 3 s (`milestone`, plus `new_best` if it's you). |
+| | Play again | After the celebration the screen stays (no return to the lobby). Every room player is listed (those not in the race under the chart, name only) with a check when they voted. **JOGAR DE NOVO** toggles your vote. Status: "JOGAR DE NOVO?", "COMEÇA EM n" once 2+ voted, "AGUARDANDO OUTRO JOGADOR", "PRECISA DE 2 JOGADORES". The next race starts when everyone has voted, or 10 s after the first vote with the voters only (≥ 2); the others watch it and can vote next time. Also the room chat (2 lines) and Back (leave the room). A player who joins now sees the results already revealed and can vote. |
 
 ### 9.1 Language: pt-BR strings
 
@@ -367,7 +372,8 @@ The whole game is in Brazilian Portuguese. All strings live in one module (`src/
 | `ready`, `start`, `kick`, `chatHint` | PRONTO, INICIAR, REMOVER, ESCREVA AQUI | Lobby |
 | `needPlayers`, `waitingReady`, `waitingHost` | PRECISA DE 2 JOGADORES, AGUARDANDO TODOS PRONTOS, AGUARDANDO O ANFITRIÃO | Lobby status |
 | `go` | JÁ! | Countdown |
-| `results`, `backToRoom` | RESULTADO, VOLTAR À SALA | Podium |
+| `results`, `playAgain`, `playAgainAsk`, `startsIn`, `waitingOther` | RESULTADO, JOGAR DE NOVO, JOGAR DE NOVO?, COMEÇA EM, AGUARDANDO OUTRO JOGADOR | Results |
+| `watching`, `nextRound`, `joined` | ASSISTINDO, VOCÊ JOGA NA PRÓXIMA, ENTROU | Race (watching, late joiners) |
 | `errNeedName`, `errNeedCode` | DIGITE SEU NOME, DIGITE O CÓDIGO | Multiplayer menu |
 | `errors.*` | SALA NÃO ENCONTRADA, SALA CHEIA (MÁX. 10), PARTIDA EM ANDAMENTO, VOCÊ FOI REMOVIDO DA SALA, NOME INVÁLIDO, CONEXÃO PERDIDA, NÃO FOI POSSÍVEL CRIAR A SALA | Multiplayer menu |
 
@@ -519,9 +525,9 @@ server/                # Cloudflare Worker + Durable Object "Room"; roomCore.ts 
 | `GAME_OVER` | No (parallax only) | After 400 ms: press → restart | Update bests, save, show the panel | Press → `READY`; Home → `TITLE` |
 | `MP_MENU` | No (parallax only) | UI | Show name/code fields | Joined → `LOBBY`; back → `TITLE` |
 | `LOBBY` | No (parallax only) | UI | Show the room | Server `start` → `MP_COUNTDOWN`; leave/kicked/lost → `MP_MENU` |
-| `MP_COUNTDOWN` | No; hover bob | Ignored | New world from the room seed | Shared start time → `MP_RACING` |
-| `MP_RACING` | Yes, driven by the shared clock | Press → hop (while alive) | — | Results received (after your own death fall) → `PODIUM` |
-| `PODIUM` | No (parallax only) | UI | Show the ranking | VOLTAR À SALA → `LOBBY` |
+| `MP_COUNTDOWN` | No; hover bob | Ignored | New world from the room seed (watching only, if not racing) | Shared start time → `MP_RACING` |
+| `MP_RACING` | Yes, driven by the shared clock | Press → hop (while alive); after: switch watched player | — | Results received (after your own death fall, +800 ms when watching) → `PODIUM` |
+| `PODIUM` | No (parallax only) | UI | Results chart reveal, winner, then the vote | Server `start` → `MP_COUNTDOWN`; leave/lost → `MP_MENU` |
 
 ### 11.3 Scene and entity structure (Three.js)
 
@@ -604,13 +610,15 @@ These rules have held since the MVP, and multiplayer rooms are built on them:
 2. **Seeded course:** `seed` is a uint32 per run. `pairAt(seed, i)` uses `hash32(seed, i)` → mulberry32, so any pair can be generated directly. A late joiner can compute pair 57 without replaying 0–56.
 3. **Difficulty by pair index, not live score:** everyone gets the same course and the same speed at the same point (§5.2).
 4. **Input log:** every run records `{ seed, configVersion, presses: tick[] }`. Replaying it must reproduce the same score (this is a unit test). It also enables ghost replays later.
-5. **Net-ready state:** each player's networked state is `{ tick, y, vy, alive }` (plus `characterId` and name in the room list), which matches CLAUDE.md.
+5. **Net-ready state:** each player's networked state is `{ tick, y, vy, alive, score }` (plus `characterId` and name in the room list), which matches CLAUDE.md.
 6. **Assist flag:** races always run with assist and easy start off.
 
 **Rooms (implemented):**
 - **Server:** a Cloudflare Worker (`server/src/index.ts`) with one Durable Object per room code (`idFromName(code)`). `POST /rooms` makes a 5-character code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` and marks it created; `GET /rooms/:code` upgrades to a WebSocket. All rules live in the pure `RoomCore` class (`server/src/roomCore.ts`, unit-tested in `tests/room.test.ts`); room state is in memory and lasts as long as its sockets.
-- **Rules:** at most 10 players; joining only in the lobby phase; names 1–10 characters (filtered by `src/net/text.ts`, shared with the client); the first player is host and the oldest remaining one takes over; `start` only from the host with everyone ready and ≥ 2 players; kick bans that `clientId` from the room; chat ≤ 80 characters, ≤ 2 per second, last 30 kept and replayed to joiners. Messages are typed JSON (`src/net/protocol.ts`).
-- **Race:** on `start` the server picks the seed and `startAt = now + 500 ms + 5 s` (countdown). Clients estimate the server clock offset from pings (the lowest round trip wins, `src/net/clock.ts`) and step their own world up to `floor((serverNow − startAt) / TICK_MS)`, at most 300 ticks a frame (`src/mp/race.ts`). They send state every 4 ticks (15 Hz); the server relays it in batches every 66 ms. After death a client spectates with `spectateStep` (course only). A player is dead on `died`, on disconnect, or after 5 s of silence. When nobody is alive the server ranks by death tick (last = 1st, same tick = same place), sends `results` and returns the room to the lobby with ready cleared.
+- **Rules:** at most 10 players; joining in any phase (mid-race joiners watch and play the next round); names 1–10 characters (filtered by `src/net/text.ts`, shared with the client); the first player is host and the oldest remaining one takes over; `start` only from the host with everyone ready and ≥ 2 players; kick bans that `clientId` from the room; chat ≤ 80 characters, ≤ 2 per second, last 30 kept and replayed to joiners. Messages are typed JSON (`src/net/protocol.ts`).
+- **Race:** on `start` the server picks the seed and `startAt = now + 500 ms + 3 s` (countdown). Clients estimate the server clock offset from pings (the lowest round trip wins, `src/net/clock.ts`) and step their own world up to `floor((serverNow − startAt) / TICK_MS)`, at most 300 ticks a frame (`src/mp/race.ts`). They send state every 4 ticks (15 Hz, with the score); the server relays it in batches every 66 ms. After death a client spectates with `spectateStep` (course only), `REMOTE_DELAY_TICKS` behind the clock so the course lines up with the watched player. A player is dead on `died`, on disconnect, on reconnecting mid-race, or after 5 s of silence. When nobody is alive the server ranks by death tick (last = 1st, same tick = same place), sends `results` and moves the room to the `results` phase with every vote cleared.
+- **Joining mid-race:** the `welcome` carries the race (`seed`, `startAt`, racers); the client waits for its first clock sample (≤ 2 s), then watches it from the current tick (catching up 300 ticks a frame). `PlayerInfo.racing` is false for players not in the current race. A `welcome` in the results phase carries the ranking.
+- **Play again:** in the `results` phase `ready` is the play-again vote. The first vote sets `againAt = now + 10 s` (in the room info, for the client countdown; cleared when the votes go back to 0). The next race starts when ≥ 2 voted and either everyone in the room voted or `againAt` has passed (checked on every vote, leave and 66 ms flush). Only the voters race; the rest watch with `racing: false`. The lobby (host start, kick, character change) is only used before the first race.
 - **Client URL:** `VITE_MP_URL` (`.env.development`: `http://localhost:8787` from `npm run server:dev`; `.env.production`: the deployed workers.dev URL). The service worker only caches same-origin GETs, so the room server is never cached.
 ---
 
@@ -688,7 +696,7 @@ Goal: the core loop feels good on a real phone. One character, no polish beyond 
 - [x] Credits line ("Arte: Pixel Adventure por Pixel Frog") on the Settings panel.
 
 ### Nice-to-haves (post-v1.0)
-- [x] **Multiplayer rooms** (§11.8): Cloudflare Worker + Durable Object, room codes, lobby (names, characters, ready, kick, chat), shared seed + synced 5 s countdown, 15 Hz state, shadow rendering, names bar, last-alive-wins podium. (Deploy the Worker and playtest on real phones: to do.)
+- [x] **Multiplayer rooms** (§11.8): Cloudflare Worker + Durable Object, room codes, lobby (names, characters, ready, kick, chat), shared seed + synced 3 s countdown, 15 Hz state, shadow rendering, names bar, watching a living player after death, joining mid-race, results bar chart with the winner's celebration, play-again vote (everyone, or the voters after 10 s). (Deploy the Worker and playtest on real phones: to do.)
 - [ ] Ghost of your own best run (from the input log).
 - [ ] Daily seed: everyone plays the same course today. A local "today best".
 - [ ] Share card: render the Game Over panel to a PNG and use the Web Share API ("Fiz 41 pontos com a Bia no EH POMBA!").

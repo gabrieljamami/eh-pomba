@@ -42,7 +42,13 @@ export const pt = {
   go: 'JÁ!',
   raceRunning: 'PARTIDA EM ANDAMENTO',
   results: 'RESULTADO',
-  backToRoom: 'VOLTAR À SALA',
+  playAgain: 'JOGAR DE NOVO',
+  playAgainAsk: 'JOGAR DE NOVO?',
+  startsIn: 'COMEÇA EM',
+  waitingOther: 'AGUARDANDO OUTRO JOGADOR',
+  watching: 'ASSISTINDO',
+  nextRound: 'VOCÊ JOGA NA PRÓXIMA',
+  joined: 'ENTROU',
   errNeedName: 'DIGITE SEU NOME',
   errNeedCode: 'DIGITE O CÓDIGO',
   errors: {
@@ -69,5 +75,8 @@ export const pt = {
     leave: 'Sair da sala',
     send: 'Enviar',
     share: 'Compartilhar o código da sala',
+    prevPlayer: 'Jogador anterior',
+    nextPlayer: 'Próximo jogador',
+    notPlayAgain: 'Não jogar de novo',
   },
 } as const;

@@ -6,8 +6,10 @@
 
 export const MAX_PLAYERS = 10;
 export const MIN_PLAYERS_TO_START = 2;
-/** The pre-race countdown (5 → 1). */
-export const COUNTDOWN_MS = 5000;
+/** The pre-race countdown (3 → 1). */
+export const COUNTDOWN_MS = 3000;
+/** On the results screen: after the first play-again vote, the race starts with the voters after this long. */
+export const AGAIN_WAIT_MS = 10_000;
 /** Extra time so the start message reaches everyone before the countdown begins. */
 export const START_MARGIN_MS = 500;
 /** A racer that sends nothing for this long counts as dead. */
@@ -19,22 +21,27 @@ export const CHAT_KEEP = 30;
 export const CHAT_BURST = 2;
 export const CHAT_WINDOW_MS = 1000;
 
-export type Phase = 'lobby' | 'racing';
+export type Phase = 'lobby' | 'racing' | 'results';
 
 export interface PlayerInfo {
   id: string;
   name: string;
   characterId: string;
+  /** In the lobby: ready. On the results screen: voted to play again. */
   ready: boolean;
   host: boolean;
   /** During a race: still flying. */
   alive: boolean;
+  /** In the current race (false: joined mid-race or sat it out; plays the next round). */
+  racing: boolean;
 }
 
 export interface RoomInfo {
   code: string;
   phase: Phase;
   players: PlayerInfo[];
+  /** On the results screen: server time when the play-again wait ends (first vote + AGAIN_WAIT_MS). */
+  againAt: number | null;
 }
 
 export interface ChatMsg {
@@ -50,6 +57,13 @@ export interface RemoteState {
   y: number;
   vy: number;
   alive: boolean;
+  score: number;
+}
+
+export interface RaceStart {
+  seed: number;
+  startAt: number;
+  racers: PlayerInfo[];
 }
 
 export interface RankEntry {
@@ -58,6 +72,7 @@ export interface RankEntry {
   /** 1 = winner; players who died on the same tick share a place. */
   place: number;
   score: number;
+  characterId: string;
 }
 
 export type ErrorCode = 'NOT_FOUND' | 'FULL' | 'IN_PROGRESS' | 'KICKED' | 'BAD_NAME' | 'BAD_MESSAGE';
@@ -74,10 +89,10 @@ export type ClientMsg =
   | { t: 'ping'; t0: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; you: string; room: RoomInfo; chat: ChatMsg[] }
+  | { t: 'welcome'; you: string; room: RoomInfo; chat: ChatMsg[]; race?: RaceStart; ranking?: RankEntry[] }
   | { t: 'room'; room: RoomInfo }
   | { t: 'chat'; msg: ChatMsg }
-  | { t: 'start'; seed: number; startAt: number; racers: PlayerInfo[] }
+  | ({ t: 'start' } & RaceStart)
   | { t: 'states'; list: RemoteState[] }
   | { t: 'results'; ranking: RankEntry[] }
   | { t: 'error'; code: ErrorCode }
