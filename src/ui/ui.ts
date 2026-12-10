@@ -208,7 +208,10 @@ export class Ui {
     });
     this.root.style.setProperty('--hit', `${44 / l.cssPerLp}px`);
     this.root.style.setProperty('--safe-top', `calc(env(safe-area-inset-top, 0px) / ${l.cssPerLp})`);
-    this.root.style.setProperty('--safe-bottom', `calc(env(safe-area-inset-bottom, 0px) / ${l.cssPerLp})`);
+    // On *.netlify.app the free plan floats a "Powered by Netlify" badge in the bottom-right
+    // corner (~52 CSS px with its margin): keep bottom buttons above it.
+    const badge = location.hostname.endsWith('netlify.app') ? 52 : 0;
+    this.root.style.setProperty('--safe-bottom', `calc((env(safe-area-inset-bottom, 0px) + ${badge}px) / ${l.cssPerLp})`);
   }
 
   /** Safe-area top inset in lp (for the WebGL HUD). */
