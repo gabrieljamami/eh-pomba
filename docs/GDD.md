@@ -8,7 +8,7 @@
 | Date | 2026-12-09 |
 | Platform | Mobile web (iOS Safari, Android Chrome), portrait. Desktop browsers also work. |
 | Engine | Three.js (orthographic 2D), TypeScript, Vite |
-| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel, Adaibas, Marquinho) |
+| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince) |
 | Monetization | None |
 | Hosting | Netlify, site name `ehpomba-jamamigames` (→ `ehpomba-jamamigames.netlify.app`) |
 
@@ -19,7 +19,7 @@
 ## 1. Overview
 
 ### Elevator pitch
-Pick your favourite chibi hero (Bia, Biel, Adaibas or Marquinho) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
+Pick your favourite chibi hero (Bia, Biel, Adaibas, Marquinho, Cayo, Jão or Prince) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
 
 ### Genre
 One-button endless side-scroller (tap-to-hop). It uses the mechanic of the genre Flappy Bird made famous, but none of its identity.
@@ -432,7 +432,7 @@ Tile indices for each skin are in `assets.json` under `roles.pillarSkins` (grass
 
 ### 10.3 Characters (all cosmetic, all free)
 
-The roster is **Bia, Biel, Adaibas and Marquinho**, in that carousel order (Bia and Biel only decided by the creator on 2026-12-09; Adaibas and Marquinho added by the creator the same day). Their source art is in `Main Characters/custom characters/`. The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
+The roster is **Bia, Biel, Adaibas, Marquinho, Cayo, Jão and Prince**, in that carousel order (Bia and Biel only decided by the creator on 2026-12-09; Adaibas and Marquinho added by the creator the same day; Cayo, Jão and Prince added on 2026-12-10). Their source art is in `Main Characters/custom characters/`. The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
 
 | Character | Source | Animations available | Prep needed |
 |---|---|---|---|
@@ -440,6 +440,9 @@ The roster is **Bia, Biel, Adaibas and Marquinho**, in that carousel order (Bia 
 | **Bia** | `mainCharacters.bia`: `normal.jpeg`, `moves.jpeg` (8 poses, matching Biel's), `crashing.png` (6 poses, transparent). | Full set | **Complete.** The JPEGs sit on a clean white background (253–255). Cut it out by flood-filling white from **outside** each pose only, because her bikini has white inside the outline that must stay. Then the same steps and pose mapping as Biel. |
 | **Adaibas** | `mainCharacters.adaibas`: `idle.png` (the normal pose), `Gemini_Generated_Image_…png` (the 8 move poses, matching Biel's) and `moves.png` (despite its name, the 6 crash poses). All transparent PNGs, ~1024-scale. | Full set | **Complete.** A pilot with headset, glasses and briefcase. The move and crash sheets are AI art with no clean pixel grid, so `assets.json` fixes their sampling grid at Bia and Biel's 4.67 px. `idle.png` has a clean 8 px grid (twice their detail) and is sampled every 16 px, so all three are about 53 texels tall. Neighbouring pose boxes overlap a little (hands, briefcase), so the tool gives each blob to the box holding most of it. Same pose mapping as Biel. |
 | **Marquinho** | `mainCharacters.marquinho`: three `Gemini_Generated_Image_5k8hho5k8hho5k8h` PNGs. The base file is the normal pose, `(1)` holds the 8 move poses (matching Biel's) and `(2)` the 6 crash poses. All transparent, ~1024-scale. | Full set | **Complete.** The normal pose has a clean 16 px grid like Bia's and Biel's. The move and crash sheets are AI art with no clean grid (the moves have one only across), so `assets.json` fixes both at 4.67 px, as for Adaibas. Same pose mapping as Biel. |
+| **Cayo** | `mainCharacters.cayo`: `idle.png` (the normal pose), `moving.png` (the 8 move poses, matching Biel's) and `crashing.png` (the 6 crash poses). All transparent, ~1024-scale. | Full set | **Complete.** A lumberjack with beanie, logs and axe. Prepared like Adaibas: `idle.png` has a clean 8 px grid and is sampled every 16 px, and the AI-art move and crash sheets are fixed at 4.67 px. Same pose mapping as Biel. |
+| **Jão** | `mainCharacters.jao`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A sushi chef on a surfboard. `idle.png` as Cayo's. His moves sheet draws him smaller than the others (to fit the board), so it is sampled every 3.4 px to come out ~54 texels tall like his idle pose. His crash sheet draws him ~1.6× bigger than the moves, so it is sampled at 4.67 px with `artScale: 1.6`, which draws its texels at ~0.86 lp to match the moves on screen. Same pose mapping as Biel. |
+| **Prince** | `mainCharacters.prince`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A crowned hero in a red speed suit. His chest emblem was a well-known comic hero's logo, so it was repainted in all three sheets as a plain yellow bolt on the suit red (2026-12-10), drawn in whole cells of the sampling grid so the frames show it crisply. Prepared like Cayo; the crown makes him ~57 texels tall, 4 more than the others. Same pose mapping as Biel. |
 
 **Crash poses (every character, `crashing`, 6 frames, same layout for all):**
 
@@ -456,7 +459,7 @@ Crash frames are larger than the move frames (the burst and stars stick out), an
 
 **Fallback for missing frames:** if a skin is missing an animation, it animates procedurally. The hop is squash-stretch (§8.1), jump/fall is rotation only, and hit is a white flash + a 2 lp shake. Every character in the roster has full art, so this is only a safety net.
 
-Plain nearest-neighbour downscaling of the large art loses the face, so the frames are **native resolution**. The source art is pixel art scaled up (about 4.7 source px per art pixel on the `moves` sheets, 16 on `normal.png`; Bia's crash sheet is finer at about 3.4, and Biel's crash sheet has non-square art pixels of about 4.7 × 3.3). `tools/make_custom_sprites.mjs` detects each sheet's grid (or uses the `grid` an `assets.json` entry sets, for art without a clean one) and samples one texel per art pixel, so nothing is lost. Move poses go in **64 × 64** frames at 1 texel = 1 lp, so they share the world's pixel size. Crash poses keep their own finer texels, scaled by the grid ratio (`lpPerTexelX/Y` in `assets.json`) to match the moves on screen. The characters are drawn in a second, full-resolution pass (`Stage.hdScene`) with every texel a whole number of device pixels; that pass is clipped at the ground line, so the death fall still goes behind the ground.
+Plain nearest-neighbour downscaling of the large art loses the face, so the frames are **native resolution**. The source art is pixel art scaled up (about 4.7 source px per art pixel on the `moves` sheets, 16 on `normal.png`; Bia's crash sheet is finer at about 3.4, and Biel's crash sheet has non-square art pixels of about 4.7 × 3.3). `tools/make_custom_sprites.mjs` detects each sheet's grid (or uses the `grid` an `assets.json` entry sets, for art without a clean one) and samples one texel per art pixel, so nothing is lost. Move poses go in **64 × 64** frames at 1 texel = 1 lp, so they share the world's pixel size. Crash poses keep their own finer texels, scaled by the grid ratio (`lpPerTexelX/Y` in `assets.json`) to match the moves on screen; a crash sheet that draws the character at another size than the moves sheet (Jão's) sets `artScale` (crash size ÷ moves size) to undo it. The characters are drawn in a second, full-resolution pass (`Stage.hdScene`) with every texel a whole number of device pixels; that pass is clipped at the ground line, so the death fall still goes behind the ground.
 
 ### 10.4 Audio
 **Done:** `src/audio/sound.js`. Everything (music and SFX) is synthesized live with the Web Audio API, so there are **no audio files**, nothing to license and nothing to download. It is all original. **Nothing resembles Flappy Bird's wing flap, "point" ding or "hit/die" sounds.** Preview every sound with `tools/audio-lab.html` (serve the repo over HTTP, e.g. `python -m http.server`).
@@ -753,7 +756,7 @@ Decisions made on the creator's behalf. Change any of them in this document befo
 3. **Characters:** cosmetic only, with identical physics and hitbox (confirmed by the creator).
 4. **Unlocks:** every character is free from the start (confirmed by the creator). No other unlockables, achievements or currency.
 5. **Platform** = mobile web (PWA) on iOS Safari and Android Chrome, not native apps, per CLAUDE.md and Netlify hosting.
-6. **Roster** = Bia, Biel, Adaibas and Marquinho (changed by the creator, 2026-12-09; it was Bia, Biel + the 4 Pixel Adventure heroes, then Bia and Biel only). Bia is the default.
+6. **Roster** = Bia, Biel, Adaibas, Marquinho, Cayo, Jão and Prince (changed by the creator, 2026-12-09 and 2026-12-10; it was Bia, Biel + the 4 Pixel Adventure heroes, then Bia and Biel only). Bia is the default.
 7. **The action is a double-jump hop** (the pack's `doubleJump` animation + dust puff), not wing flapping. This keeps the identity away from birds.
 8. **Logical resolution** is 216 × 384 lp, extendable to 240 × 520 for aspect ratio, with integer scaling via a low-res render target.
 9. **All tuning numbers** in §4 and §6 are starting values, to be confirmed by playtesting.

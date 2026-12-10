@@ -13,7 +13,8 @@
 //      nothing is merged or invented.
 //   5. Anchors move poses bottom-centre in 64 × 64 frames (one texel = one lp in game, ~53 lp
 //      tall) and crash poses bottom-centre in frames of their own size (their texels are drawn at
-//      the grid ratio to the moves sheet, lpPerTexelX/Y, so they match the moves on screen).
+//      the grid ratio to the moves sheet, lpPerTexelX/Y, so they match the moves on screen; a
+//      crash sheet that draws the character at another scale sets `artScale` in assets.json).
 //   6. Writes strips to "Main Characters/custom characters/<name>/game/" and registers them in assets.json under
 //      mainCharacters.<name>.sprites (idle, doubleJump, jump, fall, crash).
 // Rerunning the script overwrites hand edits to these PNGs.
@@ -317,9 +318,12 @@ async function buildCharacter(name) {
   const { moves, crash, normal, gMoves, gCrash, gNormal } = await nativePoses(node);
 
   // Move texels are 1 lp. normal.png has the same art-pixel size. The crash sheet shares the moves
-  // sheet's canvas, so its texels are scaled by the grid ratio on each axis to match on screen.
+  // sheet's canvas, so its texels are scaled by the grid ratio on each axis to match on screen. A
+  // crash sheet that draws the character bigger than the moves sheet sets `artScale` (crash size /
+  // moves size, default 1) in assets.json, which shrinks its texels back to the moves' size.
   const lpMoves = [1, 1];
-  const lpCrash = [gCrash.x.p / gMoves.x.p, gCrash.y.p / gMoves.y.p];
+  const s = node.crashing.artScale ?? 1;
+  const lpCrash = [gCrash.x.p / gMoves.x.p / s, gCrash.y.p / gMoves.y.p / s];
   const mv = frames([moves[0], normal, moves[2], moves[3], moves[4]], { w: FRAME, h: FRAME });
   const cr = frames([crash[2], crash[3], crash[4], crash[5]]);
   const strips = {
