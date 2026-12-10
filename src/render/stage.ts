@@ -63,7 +63,20 @@ export class Stage {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     window.visualViewport?.addEventListener('resize', () => this.resize());
+    // The on-screen keyboard was ignored while typing (below): catch up once it closes.
+    document.addEventListener('focusout', () => setTimeout(() => this.resize(), 300));
   }
+
+  /** The phone keyboard opening or closing for a text field (same width, any height). */
+  private keyboardResize(cssW: number): boolean {
+    const a = document.activeElement;
+    const typing = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement;
+    return typing && this.layout !== undefined && cssW === this.lastCssW;
+  }
+
+  private lastCssW = 0;
+  private lastCssH = 0;
+  private lastDpr = 0;
 
   onResize(fn: (l: Layout) => void): void {
     this.listeners.push(fn);
@@ -74,6 +87,14 @@ export class Stage {
     const dpr = window.devicePixelRatio || 1;
     const cssW = window.innerWidth;
     const cssH = window.innerHeight;
+    // Rebuilding the screens while a field has focus would replace that field and close the
+    // keyboard (iOS), so keep the layout until typing ends.
+    if (this.keyboardResize(cssW)) return;
+    const dprNow = window.devicePixelRatio || 1;
+    if (cssW === this.lastCssW && cssH === this.lastCssH && dprNow === this.lastDpr) return;
+    this.lastCssW = cssW;
+    this.lastCssH = cssH;
+    this.lastDpr = dprNow;
     const devW = Math.floor(cssW * dpr);
     const devH = Math.floor(cssH * dpr);
     const scale = Math.max(1, Math.floor(Math.min(devW / PLAY_W, devH / PLAY_H)));
