@@ -3,6 +3,8 @@
  * If storage is unavailable (private mode), everything still works in memory.
  */
 
+import { cleanName } from './net/text';
+
 export const SAVE_KEY = 'ePomba.save';
 export const SAVE_VERSION = 1;
 
@@ -23,6 +25,8 @@ export interface SaveData {
   bestByCharacter: Record<string, number>;
   assistBest: number;
   selectedCharacter: string;
+  /** The name shown to others in multiplayer rooms ('' until set). */
+  playerName: string;
   settings: Settings;
   stats: { runs: number; hops: number; zeroRunsInARow: number };
 }
@@ -34,6 +38,7 @@ export function defaultSave(): SaveData {
     bestByCharacter: {},
     assistBest: 0,
     selectedCharacter: 'bia',
+    playerName: '',
     settings: { music: true, sfx: true, haptics: true, reducedMotion: null, assist: false, hazardOutline: false, muted: false },
     stats: { runs: 0, hops: 0, zeroRunsInARow: 0 },
   };
@@ -60,6 +65,7 @@ export function migrate(raw: unknown): SaveData {
     bestByCharacter: byChar,
     assistBest: num(r.assistBest, 0),
     selectedCharacter: typeof r.selectedCharacter === 'string' ? r.selectedCharacter : d.selectedCharacter,
+    playerName: typeof r.playerName === 'string' ? cleanName(r.playerName) : '',
     settings: {
       music: bool(s.music, true),
       sfx: bool(s.sfx, true),

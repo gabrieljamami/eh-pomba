@@ -1,5 +1,5 @@
 /**
- * É POMBA! — all game audio, synthesized at runtime with the Web Audio API.
+ * EH POMBA! — all game audio, synthesized at runtime with the Web Audio API.
  * No sound files: nothing to license, nothing to download.
  *
  *   import { createSound } from './audio/sound.js';

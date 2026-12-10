@@ -10,8 +10,9 @@ The game is implemented (GDD MVP + v1.0): Vite + TypeScript + Three.js, static b
 
 - `npm install`: install dependencies.
 - `npm run dev`: dev server (http://localhost:5173). Add `?debug` for hitboxes, FPS, draw calls and `window.__game`; `?debug&auto` lets the fairness bot play.
-- `npm run build`: type check (`tsc --noEmit`) and production build into `dist/`. `npm run preview` serves it (the service worker only registers in production builds).
-- `npm test`: vitest (RNG, course invariants, physics, input-log replay, a 6-seed fairness sample). One file: `npx vitest run tests/sim.test.ts`.
+- `npm run build`: type check (client and `server/`) and production build into `dist/`. `npm run preview` serves it (the service worker only registers in production builds).
+- `npm run server:dev`: the multiplayer room server locally with `wrangler dev` on http://localhost:8787 (the dev client's `VITE_MP_URL` in `.env.development`). Open several tabs to play a room; `?sala=CODE` opens a room's join screen. `npm run server:deploy` deploys it to Cloudflare (needs `npx wrangler login` once); put its workers.dev URL in `.env.production` before building for Netlify.
+- `npm test`: vitest (RNG, course invariants, physics, input-log replay, a 6-seed fairness sample, room rules, race clock and spectating). One file: `npx vitest run tests/sim.test.ts`.
 - `npm run test:fairness`: the full GDD §5.3 check, 10,000 seeds to score 200, sharded over CPU cores by `tools/fairness.mjs` (`FAIRNESS_SEEDS`/`FAIRNESS_TARGET` override). Takes a long time.
 - `npm run sprites`: regenerates the frames of every character in `roles.characters` and the PWA icons (Bia and Biel) from the source art (`tools/make_custom_sprites.mjs`, uses `sharp`): native-resolution strips (one texel per source art pixel, grid detected per sheet unless its `assets.json` entry sets `grid`), 64×64 move frames at 1 texel = 1 lp, crash frames scaled by `lpPerTexelX/Y`. The game draws characters in a full-resolution pass (`Stage.hdScene`). It overwrites hand edits to those PNGs.
 
@@ -21,7 +22,9 @@ The game is implemented (GDD MVP + v1.0): Vite + TypeScript + Three.js, static b
 - `src/config.ts`: every tuning constant (GDD §4/§6). Bump `CONFIG_VERSION` when a change alters the course or physics.
 - `src/render/`: `stage.ts` (low-res render target + integer upscale), `sprites.ts` (`Draw2D`: one InstancedMesh per layer × texture), `views.ts` (sky, pillars, ground, player, particles, HUD), `font.ts` (bitmap font).
 - `src/ui/`: DOM overlay screens laid out in logical pixels and scaled to the canvas; text is bitmap text drawn to canvases. `icons.ts` holds the few pixel icons the pack lacks.
-- `src/fsm.ts`: the game state machine, fixed 60 Hz loop, audio cues, juice and save writes. `src/main.ts` boots it.
+- `src/fsm.ts`: the game state machine (solo and multiplayer states), fixed 60 Hz loop, audio cues, juice and save writes. `src/main.ts` boots it.
+- `src/net/`: multiplayer protocol and text filter (shared with `server/`), WebSocket client, server clock sync. `src/mp/`: `race.ts` (one race, driven by the shared clock; others as interpolated snapshots) and `session.ts` (one room connection). `src/ui/mp.ts`: the multiplayer menu, lobby, countdown and podium screens.
+- `server/`: Cloudflare Worker + Durable Object (one per room code). `roomCore.ts` holds the room rules with no Cloudflare APIs, so vitest tests it; `index.ts` wires sockets and timers to it. GDD §11.8.
 - Colour is pass-through (no colour management): textures and output use `NoColorSpace`/`LinearSRGBColorSpace` with `ColorManagement` off, so pack colours render byte-exact.
 
 ## Goal
@@ -30,7 +33,7 @@ A simple, original, multiplayer tap-to-flap side-scroller in the browser, playab
 
 ## Design document
 
-`docs/GDD.md` is the game design document for **É POMBA!** (the game's title). It is the source of truth for mechanics, tuning values, difficulty curve, screens, art/audio, technical design and milestones. Follow it when implementing, and update it when a design decision changes. All player-facing text is pt-BR (see GDD §9.1).
+`docs/GDD.md` is the game design document for **EH POMBA!** (the game's title). It is the source of truth for mechanics, tuning values, difficulty curve, screens, art/audio, technical design and milestones. Follow it when implementing, and update it when a design decision changes. All player-facing text is pt-BR (see GDD §9.1).
 
 ## Repository contents
 
@@ -59,4 +62,4 @@ A simple, original, multiplayer tap-to-flap side-scroller in the browser, playab
 ## Multiplayer and deployment constraints
 
 - Use a deterministic, seeded RNG for obstacle generation. All clients in a room then share one obstacle course from the seed. Only player inputs and state (y, vy, alive, score) go over the network.
-- Netlify hosts only static files and serverless functions. It cannot hold WebSocket connections, so real-time multiplayer needs a separate realtime backend (for example Cloudflare Durable Objects or PartyKit, a Node WebSocket server on Fly.io or Render, or Supabase Realtime). The static client can still be hosted on Netlify, on the site `ehpomba-jamamigames`.
+- Netlify hosts only static files and serverless functions. It cannot hold WebSocket connections, so the rooms run on a Cloudflare Worker + Durable Object (`server/`, Worker name `ehpomba-rooms`). The static client is hosted on Netlify, on the site `ehpomba-jamamigames`.

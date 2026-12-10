@@ -1,6 +1,6 @@
-// É POMBA! service worker: cache-first for the app shell and every asset it fetches, so the
+// EH POMBA! service worker: cache-first for the app shell and every asset it fetches, so the
 // game works offline after the first visit (GDD §11.6). Bump CACHE to drop old caches.
-const CACHE = 'epomba-v2';
+const CACHE = 'epomba-v3';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

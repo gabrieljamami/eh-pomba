@@ -101,6 +101,25 @@ export const ICONS = {
     'rrr...rrr',
     'rr.....rr',
   ],
+  /** Room host (multiplayer lobby). */
+  crown: [
+    '#...#...#',
+    '#y.#y#.y#',
+    '#yy#y#yy#',
+    '#yyyyyyy#',
+    '#yryyyry#',
+    '#########',
+  ],
+  /** Ready (multiplayer lobby). */
+  tick: [
+    '.......##',
+    '......#g#',
+    '##...#g#.',
+    '#g#.#g#..',
+    '.#g#g#...',
+    '..#g#....',
+    '...#.....',
+  ],
 } as const;
 
 export type IconName = keyof typeof ICONS;

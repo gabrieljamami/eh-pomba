@@ -1,0 +1,127 @@
+/**
+ * Multiplayer wire protocol (GDD §11.8): JSON messages between the game and the room server
+ * (server/). Each client simulates its own player on the shared seeded course; only lobby
+ * actions, chat and player state { tick, y, vy, alive, score } go over the network.
+ */
+
+export const MAX_PLAYERS = 10;
+export const MIN_PLAYERS_TO_START = 2;
+/** The pre-race countdown (5 → 1). */
+export const COUNTDOWN_MS = 5000;
+/** Extra time so the start message reaches everyone before the countdown begins. */
+export const START_MARGIN_MS = 500;
+/** A racer that sends nothing for this long counts as dead. */
+export const SILENCE_MS = 5000;
+/** How often clients send their state and the server relays it. */
+export const STATE_INTERVAL_MS = 66;
+export const CHAT_KEEP = 30;
+/** At most CHAT_BURST messages per CHAT_WINDOW_MS per player. */
+export const CHAT_BURST = 2;
+export const CHAT_WINDOW_MS = 1000;
+
+export type Phase = 'lobby' | 'racing';
+
+export interface PlayerInfo {
+  id: string;
+  name: string;
+  characterId: string;
+  ready: boolean;
+  host: boolean;
+  /** During a race: still flying. */
+  alive: boolean;
+}
+
+export interface RoomInfo {
+  code: string;
+  phase: Phase;
+  players: PlayerInfo[];
+}
+
+export interface ChatMsg {
+  id: number;
+  from: string;
+  name: string;
+  text: string;
+}
+
+export interface RemoteState {
+  id: string;
+  tick: number;
+  y: number;
+  vy: number;
+  alive: boolean;
+}
+
+export interface RankEntry {
+  id: string;
+  name: string;
+  /** 1 = winner; players who died on the same tick share a place. */
+  place: number;
+  score: number;
+}
+
+export type ErrorCode = 'NOT_FOUND' | 'FULL' | 'IN_PROGRESS' | 'KICKED' | 'BAD_NAME' | 'BAD_MESSAGE';
+
+export type ClientMsg =
+  | { t: 'hello'; clientId: string; name: string; characterId: string }
+  | { t: 'character'; characterId: string }
+  | { t: 'ready'; ready: boolean }
+  | { t: 'chat'; text: string }
+  | { t: 'kick'; id: string }
+  | { t: 'start' }
+  | { t: 'state'; tick: number; y: number; vy: number; alive: boolean; score: number }
+  | { t: 'died'; tick: number; score: number }
+  | { t: 'ping'; t0: number };
+
+export type ServerMsg =
+  | { t: 'welcome'; you: string; room: RoomInfo; chat: ChatMsg[] }
+  | { t: 'room'; room: RoomInfo }
+  | { t: 'chat'; msg: ChatMsg }
+  | { t: 'start'; seed: number; startAt: number; racers: PlayerInfo[] }
+  | { t: 'states'; list: RemoteState[] }
+  | { t: 'results'; ranking: RankEntry[] }
+  | { t: 'error'; code: ErrorCode }
+  | { t: 'pong'; t0: number; now: number };
+
+/** WebSocket close code the server uses after an error message (4000–4999 are app codes). */
+export const CLOSE_ERROR = 4000;
+
+/** Parses and shape-checks a client message; null when malformed. */
+export function parseClientMsg(raw: unknown): ClientMsg | null {
+  let m: any;
+  try {
+    m = typeof raw === 'string' ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+  if (!m || typeof m !== 'object' || typeof m.t !== 'string') return null;
+  const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  switch (m.t) {
+    case 'hello':
+      return str(m.clientId, 64) && str(m.name, 64) && str(m.characterId, 32) ? m : null;
+    case 'character':
+      return str(m.characterId, 32) ? m : null;
+    case 'ready':
+      return typeof m.ready === 'boolean' ? m : null;
+    case 'chat':
+      return str(m.text, 400) ? m : null;
+    case 'kick':
+      return str(m.id, 32) ? m : null;
+    case 'start':
+      return m;
+    case 'state':
+      return num(m.tick) && num(m.y) && num(m.vy) && typeof m.alive === 'boolean' && num(m.score) ? m : null;
+    case 'died':
+      return num(m.tick) && num(m.score) ? m : null;
+    case 'ping':
+      return num(m.t0) ? m : null;
+    default:
+      return null;
+  }
+}
+
+/** Character ids are short lowercase slugs (the server doesn't know the roster). */
+export function isCharacterId(s: string): boolean {
+  return /^[a-z0-9-]{1,32}$/.test(s);
+}

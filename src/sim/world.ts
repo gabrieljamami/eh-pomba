@@ -190,6 +190,16 @@ export function step(s: WorldState, hop: boolean): void {
   }
 }
 
+/**
+ * One tick of the course only, for a player who has died but keeps watching a multiplayer race:
+ * the course scrolls on exactly as it does for the players still alive.
+ */
+export function spectateStep(s: WorldState): void {
+  s.tick++;
+  stepCourse(s);
+  s.prevY = s.y;
+}
+
 /** Copies the course part of a world (for look-ahead without touching the real one). */
 export function cloneWorld(s: WorldState): WorldState {
   return {

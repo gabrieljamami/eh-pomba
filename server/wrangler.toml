@@ -1,0 +1,13 @@
+# EH POMBA! room server (GDD §11.8). Deploy: npm run server:deploy. Local: npm run server:dev.
+name = "ehpomba-rooms"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# The free plan needs SQLite-backed Durable Objects.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

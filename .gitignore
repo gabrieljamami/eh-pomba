@@ -6,3 +6,6 @@ transcript.txt
 
 # Local Netlify folder
 .netlify
+
+# Local wrangler (room server) state
+.wrangler/

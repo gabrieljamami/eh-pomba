@@ -1,7 +1,8 @@
 /**
  * Game state machine (GDD §9, §11.2): TITLE ⇄ SETTINGS → READY → PLAYING ⇄ PAUSED → CRASHING →
- * GAME_OVER → READY / TITLE. Owns the fixed 60 Hz sim loop, the input log, audio cues, juice
- * and save writes. The sim itself (src/sim) stays pure; everything here is presentation.
+ * GAME_OVER → READY / TITLE. Multiplayer: TITLE → MP_MENU → LOBBY → MP_COUNTDOWN → MP_RACING →
+ * PODIUM → LOBBY. Owns the fixed 60 Hz sim loop, the input log, audio cues, juice and save
+ * writes. The sim itself (src/sim) stays pure; everything here is presentation.
  */
 import type { Assets, CharacterDef, Frame } from './assets/loader';
 import type { Sound } from './audio/sound';
@@ -14,7 +15,7 @@ import { BitmapFont } from './render/font';
 import type { Draw2D } from './render/sprites';
 import type { Layout, Stage } from './render/stage';
 import {
-  BackgroundView, CourseView, fullscreenRect, Hud, L, loadCharacterArt, Particles, PlayerView,
+  BackgroundView, CourseView, fullscreenRect, Hud, L, loadCharacterArt, NamesBar, Particles, PlayerView,
   BODY_DY, FEET_DY, texelPx, type CharacterArt, type ViewCtx,
 } from './render/views';
 import type { SaveStore } from './save';
@@ -23,8 +24,24 @@ import { createAutopilot } from './sim/bot';
 import { randomSeed } from './sim/rng';
 import { collides, createWorld, step, type WorldState } from './sim/world';
 import { Ui, type SettingKey } from './ui/ui';
+import { MpRace, REMOTE_DELAY_TICKS } from './mp/race';
+import { MpSession, type SessionEvent } from './mp/session';
+import type { CloseReason } from './net/client';
+import type { PlayerInfo, RankEntry } from './net/protocol';
+import { cleanCode, cleanName, isCode } from './net/text';
+import { pt } from './strings';
+import { LOBBY_CHAR_FEET, MpUi, type LobbyData } from './ui/mp';
 
-export type State = 'title' | 'settings' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover';
+export type State =
+  | 'title' | 'settings' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover'
+  | 'mpMenu' | 'lobby' | 'mpCountdown' | 'mpRacing' | 'podium';
+
+/** Multiplayer: send the own state every this many ticks (~15 Hz). */
+const STATE_EVERY_TICKS = 4;
+/** Other players are drawn as black shadows at this opacity. */
+const SHADOW_ALPHA = 0.55;
+/** How long "JÁ!" shows after the countdown. */
+const GO_MS = 700;
 
 const MAX_STEPS = 5;
 
@@ -75,6 +92,21 @@ export class Game {
   private fps = 60;
   private result: RunResult = { score: 0, newOverall: false, newChar: false };
 
+  // multiplayer
+  private mpUi: MpUi;
+  private names: NamesBar;
+  private session: MpSession | null = null;
+  private race: MpRace | null = null;
+  private remoteViews = new Map<string, { view: PlayerView; hops: number }>();
+  private menuError: string | null = null;
+  private menuBusy = false;
+  private menuCode = '';
+  private lastSentTick = -1;
+  private countdownShown = 0;
+  private goMs = Infinity;
+  private deadMs = 0;
+  private pendingResults: RankEntry[] | null = null;
+
   constructor(
     private stage: Stage,
     private draw: Draw2D,
@@ -113,12 +145,34 @@ export class Game {
       restart: () => this.toReady(),
       home: () => this.toTitle(),
       resume: () => this.startCountdown(),
+      multiplayer: () => this.toMpMenu(),
       uiTap: () => this.sound.play('ui_tap'),
+    });
+    this.names = new NamesBar(this.font);
+    this.mpUi = new MpUi(this.ui, this.font, {
+      back: () => this.toTitle(),
+      create: (name) => this.createRoom(name),
+      join: (name, code) => this.joinRoom(name, code),
+      leave: () => this.leaveRoom(),
+      prev: () => this.selectCharacter(-1),
+      next: () => this.selectCharacter(1),
+      toggleReady: () => this.session?.setReady(!(this.session.me?.ready ?? false)),
+      start: () => this.session?.start(),
+      kick: (id) => this.session?.kick(id),
+      chat: (text) => this.session?.sendChat(text),
+      share: () => this.shareRoom(),
+      backToRoom: () => this.toLobby(),
     });
     stage.onResize((l) => this.onLayout(l));
     this.applyAudioSettings();
     this.installLifecycle();
     this.toTitle();
+    // A shared room link (?sala=CODE) opens the room menu with the code filled in.
+    const code = cleanCode(params.get('sala') ?? '');
+    if (isCode(code)) {
+      this.menuCode = code;
+      this.toMpMenu();
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -160,6 +214,9 @@ export class Game {
     else if (this.state === 'settings') this.showSettingsUi();
     else if (this.state === 'gameover') this.showGameOverUi();
     else if (this.state === 'paused') this.ui.showPaused(this.countdownMs >= 0 ? Math.ceil(this.countdownMs / 1000) : null);
+    else if (this.state === 'mpMenu') this.showMpMenuUi();
+    else if (this.state === 'lobby' && this.session) this.mpUi.showLobby(this.lobbyData());
+    else if (this.state === 'podium') this.showPodiumUi();
   }
 
   private set(state: State): void {
@@ -174,6 +231,7 @@ export class Game {
 
   toTitle(): void {
     this.set('title');
+    this.mpUi.hideAll();
     this.ui.hideGameOver();
     this.ui.hidePaused();
     this.ui.hideSettings();
@@ -205,7 +263,8 @@ export class Game {
     this.save.write();
     this.player.setCharacter(this.art);
     this.player.setMode('idle');
-    this.showTitleUi();
+    if (this.state === 'lobby') this.session?.setCharacter(this.character.id);
+    else this.showTitleUi();
   }
 
   private openSettings(): void {
@@ -310,6 +369,13 @@ export class Game {
 
   private crash(): void {
     this.set('crashing');
+    this.crashFx();
+    this.lastLog = this.log;
+    this.saveRun();
+  }
+
+  /** The death juice: animation, sound, haptics, shake and flash. */
+  private crashFx(): void {
     const w = this.world;
     this.player.die(w.y, this.reducedMotion);
     this.sound.play('crash');
@@ -319,8 +385,6 @@ export class Game {
       this.shakeMs = 0;
       this.flashMs = 0;
     }
-    this.lastLog = this.log;
-    this.saveRun();
   }
 
   private saveRun(): void {
@@ -380,6 +444,303 @@ export class Game {
       wLp: (z.frame.w * texelPx(z.kx, scale, 1)) / scale,
       hLp: (z.frame.h * texelPx(z.ky, scale, 1)) / scale,
     };
+  }
+
+  // -------------------------------------------------------------------------
+  // Multiplayer (GDD §11.8): room menu, lobby, countdown, race, podium
+  // -------------------------------------------------------------------------
+
+  private toMpMenu(error: string | null = null): void {
+    this.set('mpMenu');
+    this.ui.hideTitle();
+    this.ui.hideSettings();
+    this.mpUi.hideAll();
+    this.menuError = error;
+    this.menuBusy = false;
+    this.player.hidden = false;
+    this.player.setMode('idle');
+    this.world = createWorld({ seed: 1, assist: false, easyStart: false });
+    this.showMpMenuUi();
+  }
+
+  private showMpMenuUi(): void {
+    this.mpUi.showMenu({ name: this.save.data.playerName, code: this.menuCode, busy: this.menuBusy, error: this.menuError });
+  }
+
+  private setMenuStatus(busy: boolean, error: string | null): void {
+    this.menuBusy = busy;
+    this.menuError = error;
+    if (this.state === 'mpMenu') this.mpUi.setMenuStatus(busy, error);
+  }
+
+  /** Validates and saves the name; null (with a message) when empty. */
+  private takeName(raw: string): string | null {
+    const name = cleanName(raw);
+    if (!name) {
+      this.setMenuStatus(false, pt.errNeedName);
+      return null;
+    }
+    this.save.data.playerName = name;
+    this.save.write();
+    return name;
+  }
+
+  private createRoom(rawName: string): void {
+    const name = this.takeName(rawName);
+    if (!name || this.menuBusy) return;
+    this.setMenuStatus(true, null);
+    MpSession.create(name, this.character.id).then(
+      (s) => this.attach(s),
+      () => this.setMenuStatus(false, pt.errors.CREATE),
+    );
+  }
+
+  private joinRoom(rawName: string, rawCode: string): void {
+    const name = this.takeName(rawName);
+    if (!name || this.menuBusy) return;
+    const code = cleanCode(rawCode);
+    if (!isCode(code)) {
+      this.setMenuStatus(false, pt.errNeedCode);
+      return;
+    }
+    this.menuCode = code;
+    this.setMenuStatus(true, null);
+    this.attach(MpSession.join(code, name, this.character.id));
+  }
+
+  private attach(s: MpSession): void {
+    this.session?.leave();
+    this.session = s;
+    s.onEvent = (e) => {
+      if (this.session === s) this.onMpEvent(e);
+    };
+  }
+
+  private leaveRoom(): void {
+    this.session?.leave();
+    this.session = null;
+    this.race = null;
+    this.toMpMenu();
+  }
+
+  private onMpEvent(e: SessionEvent): void {
+    const s = this.session!;
+    switch (e.type) {
+      case 'welcome':
+        this.menuCode = s.code;
+        this.toLobby();
+        break;
+      case 'room':
+        if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
+        if (this.race && s.room) this.race.setAlive(s.room.players);
+        break;
+      case 'chat':
+        if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
+        else if (this.state === 'podium') this.mpUi.updatePodiumChat(s.chat, s.myId);
+        break;
+      case 'start':
+        this.toMpCountdown(e.seed, e.startAtLocal, e.racers);
+        break;
+      case 'states':
+        this.race?.addStates(e.list);
+        break;
+      case 'results':
+        this.pendingResults = e.ranking;
+        break;
+      case 'closed':
+        this.session = null;
+        this.race = null;
+        this.toMpMenu(pt.errors[e.reason as CloseReason]);
+        break;
+    }
+  }
+
+  private lobbyData(): LobbyData {
+    const s = this.session!;
+    const chars = this.assets.roles.characters;
+    return {
+      code: s.code,
+      myId: s.myId,
+      players: s.room?.players ?? [],
+      isHost: s.isHost,
+      canStart: s.canStart,
+      ready: s.me?.ready ?? false,
+      chat: s.chat,
+      characterName: (id) => chars.find((c) => c.id === id)?.name ?? id.toUpperCase(),
+    };
+  }
+
+  private toLobby(): void {
+    if (!this.session) return this.toMpMenu();
+    this.set('lobby');
+    this.race = null;
+    this.mpUi.hideAll();
+    this.player.hidden = false;
+    this.player.setCharacter(this.art);
+    this.player.setMode('idle');
+    this.particles.clear();
+    this.world = createWorld({ seed: 1, assist: false, easyStart: false });
+    this.sound.duck(1, 1);
+    this.mpUi.showLobby(this.lobbyData());
+    // Keep the server's character in step with the carousel (it may have changed in the menu).
+    if (this.session.me && this.session.me.characterId !== this.character.id) this.session.setCharacter(this.character.id);
+  }
+
+  private shareRoom(): void {
+    const code = this.session?.code;
+    if (!code) return;
+    const url = `${location.origin}${location.pathname}?sala=${code}`;
+    const text = `${pt.title} ${pt.room} ${code}`;
+    if (navigator.share) {
+      navigator.share({ title: pt.title, text, url }).catch(() => {});
+    } else {
+      navigator.clipboard?.writeText(`${text} ${url}`).then(() => this.mpUi.showHint(pt.copied, 1500), () => {});
+    }
+  }
+
+  private toMpCountdown(seed: number, startAtLocal: number, racers: PlayerInfo[]): void {
+    const s = this.session!;
+    this.race = new MpRace(seed, startAtLocal, racers, s.myId);
+    this.world = this.race.world;
+    this.remoteViews.clear();
+    for (const r of racers) {
+      if (r.id === s.myId) continue;
+      const view = new PlayerView();
+      view.setCharacter(this.arts.get(r.characterId) ?? this.art);
+      view.setMode('idle');
+      this.remoteViews.set(r.id, { view, hops: 0 });
+    }
+    this.set('mpCountdown');
+    this.mpUi.hideAll();
+    this.player.hidden = false;
+    this.player.setCharacter(this.art);
+    this.player.setMode('idle');
+    this.particles.clear();
+    this.input.clear();
+    this.lastSentTick = -1;
+    this.countdownShown = 0;
+    this.hudScore = 0;
+    this.goMs = Infinity;
+    this.deadMs = 0;
+    this.pendingResults = null;
+    this.sound.play('appear');
+    this.sound.duck(1, 1);
+  }
+
+  /** Countdown 5 → 1 on the shared clock, then the race starts for everyone at once. */
+  private frameCountdown(now: number): void {
+    const race = this.race!;
+    const remaining = race.startAtLocal - now;
+    if (remaining > 0) {
+      const n = Math.min(5, Math.ceil(remaining / 1000));
+      if (n !== this.countdownShown) {
+        this.countdownShown = n;
+        this.mpUi.showCountdown(String(n));
+        this.sound.play('ui_tap');
+      }
+      return;
+    }
+    this.set('mpRacing');
+    this.player.setMode('fly');
+    for (const r of this.remoteViews.values()) r.view.setMode('fly');
+    this.input.clear();
+    this.goMs = 0;
+    this.mpUi.showCountdown(pt.go);
+    this.sound.play('hop');
+  }
+
+  private frameRace(now: number, dt: number): void {
+    const race = this.race!;
+    const s = this.session;
+    const w = race.world;
+    const wasAlive = w.alive;
+    race.advance(
+      now,
+      (t, world) => (this.autopilot ? this.autopilot(world) : this.input.consumeUpTo(t)),
+      (hop) => this.raceTick(hop),
+    );
+    if (w.alive && w.tick - this.lastSentTick >= STATE_EVERY_TICKS) {
+      this.lastSentTick = w.tick;
+      s?.sendState(w.tick, w.y, w.vy, true, w.score);
+    }
+    if (wasAlive && !w.alive) {
+      s?.sendState(w.tick, w.y, w.vy, false, race.myScore);
+      s?.sendDied(race.myDeathTick ?? w.tick, race.myScore);
+      this.crashFx();
+      this.deadMs = 0;
+    }
+    if (!w.alive) this.deadMs += dt;
+    if (this.goMs < GO_MS) {
+      this.goMs += dt;
+      if (this.goMs >= GO_MS) this.mpUi.showCountdown(null);
+    }
+    // Results: after your own death fall has played (or at once if the server ended it first).
+    if (this.pendingResults && (w.alive || this.deadMs >= CRASH_MS)) this.toPodium();
+  }
+
+  /** Juice for one own tick in a race (the race itself runs in MpRace). */
+  private raceTick(hop: boolean): void {
+    const w = this.world;
+    if (hop) {
+      this.player.hop();
+      this.particles.puff(PLAYER_X, w.y + FEET_DY - 2);
+      this.sound.play('hop');
+    }
+    if (w.alive && w.score !== this.hudScore) {
+      this.hudScore = w.score;
+      this.hud.pop();
+      this.sound.play('point', { streak: Math.floor((w.score % 25) / 5) });
+      if (isMilestone(w.score)) {
+        this.sound.play('milestone');
+        this.hud.gold();
+      }
+    }
+  }
+
+  private hudScore = 0;
+
+  private toPodium(): void {
+    this.set('podium');
+    this.mpUi.showCountdown(null);
+    this.player.hidden = true;
+    this.showPodiumUi();
+    const me = this.pendingResults?.find((r) => r.id === this.session?.myId);
+    if (me?.place === 1) this.sound.play('new_best');
+  }
+
+  private showPodiumUi(): void {
+    const s = this.session;
+    this.mpUi.showPodium({ myId: s?.myId ?? '', ranking: this.pendingResults ?? s?.ranking ?? [], chat: s?.chat ?? [] });
+  }
+
+  /** Draws the other racers as black shadows (behind you), interpolated a little in the past. */
+  private drawRemotes(cp: { draw: Draw2D; scale: number }, now: number, countdown: boolean): void {
+    const race = this.race;
+    if (!race) return;
+    const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
+    const t = race.clock(now) - REMOTE_DELAY_TICKS;
+    for (const r of race.remotes.values()) {
+      const rv = this.remoteViews.get(r.id);
+      if (!rv) continue;
+      const pos = countdown ? null : race.remoteAt(r, t);
+      const y = pos ? pos.y : PLAYER_START_Y + bob;
+      if (r.hops !== rv.hops) {
+        rv.hops = r.hops;
+        rv.view.hop();
+      }
+      if (!r.alive && !r.deathShown) {
+        r.deathShown = true;
+        rv.view.die(y, true);
+      }
+      rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0, { layer: L.player - 0.5, alpha: SHADOW_ALPHA, tint: 0x000000 });
+    }
+  }
+
+  /** A small white arrow above your own head, so you can find yourself among the shadows. */
+  private drawMarker(d: Draw2D, y: number): void {
+    const top = Math.round(this.player.headTop(y)) - 9;
+    d.rect(L.fx, PLAYER_X - 4, top - 1, 9, 6, 0x2a1d1a);
+    for (let k = 0; k < 3; k++) d.rect(L.fx + 0.5, PLAYER_X - 3 + k, top + k, 7 - 2 * k, 1, 0xffffff);
   }
 
   // -------------------------------------------------------------------------
@@ -449,13 +810,16 @@ export class Game {
     this.lastNow = now;
     this.fps += (1000 / Math.max(1, dt) - this.fps) * 0.05;
     this.stateMs += dt;
-    const anyPress = this.state !== 'playing' ? this.input.consumeUpTo(now) : false;
+    const anyPress = this.state !== 'playing' && this.state !== 'mpRacing' ? this.input.consumeUpTo(now) : false;
     let alpha = 1;
     let frozen = false;
 
     switch (this.state) {
       case 'title':
       case 'settings':
+      case 'mpMenu':
+      case 'lobby':
+      case 'podium':
         this.cosmeticScroll += (72 / 1000) * dt * (this.reducedMotion ? 0.5 : 1);
         if (!this.reducedMotion) this.ui.bobLogo(Math.round(Math.sin((now / 1000) * Math.PI) * 2));
         break;
@@ -521,9 +885,17 @@ export class Game {
       case 'gameover':
         if (anyPress && this.stateMs >= GAMEOVER_LOCK_MS) this.toReady();
         break;
+      case 'mpCountdown':
+        this.frameCountdown(now);
+        break;
+      case 'mpRacing':
+        this.frameRace(now, dt);
+        alpha = this.race ? this.race.alpha(now) : 1;
+        break;
     }
 
     this.player.update(dt, frozen);
+    for (const r of this.remoteViews.values()) r.view.update(dt, false);
     if (!frozen) this.particles.update(dt);
     this.hud.update(dt);
     this.tapFadeMs += dt;
@@ -536,7 +908,8 @@ export class Game {
     const d = this.draw;
     const v = this.viewCtx();
     const w = this.world;
-    const inRun = this.state === 'playing' || this.state === 'paused' || this.state === 'crashing' || this.state === 'gameover' || this.state === 'ready';
+    const mpRun = this.state === 'mpCountdown' || this.state === 'mpRacing';
+    const inRun = mpRun || this.state === 'playing' || this.state === 'paused' || this.state === 'crashing' || this.state === 'gameover' || this.state === 'ready';
 
     // Screen shake: 6 lp decaying over 250 ms, random direction, whole lp.
     if (this.shakeMs < SHAKE_MS) {
@@ -559,6 +932,20 @@ export class Game {
       this.player.draw(cp, cx, cy, 0, { zoom: 2, layer: L.player });
       const top = cy + FEET_DY * 2;
       for (let k = 0; k < 3; k++) d.spriteTL(L.ground, this.titleGrass[k], cx - 48 + k * 32, top, { scale: 2 });
+    } else if (this.state === 'mpMenu' || this.state === 'podium') {
+      // No character on these screens.
+    } else if (this.state === 'lobby') {
+      this.player.draw(cp, Math.round(v.viewW / 2), LOBBY_CHAR_FEET - FEET_DY, 0);
+    } else if (this.state === 'mpCountdown') {
+      const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
+      this.drawRemotes(cp, now, true);
+      this.player.draw(cp, PLAYER_X, PLAYER_START_Y + bob, 0);
+      this.drawMarker(d, PLAYER_START_Y + bob);
+    } else if (this.state === 'mpRacing') {
+      this.drawRemotes(cp, now, false);
+      const y = w.alive ? w.prevY + (w.y - w.prevY) * alpha : w.y;
+      this.player.draw(cp, PLAYER_X, y, w.vy);
+      if (w.alive) this.drawMarker(d, y);
     } else if (this.state === 'ready') {
       const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
       if (this.appearMs < APPEAR_MS) {
@@ -575,6 +962,12 @@ export class Game {
     // HUD: the score is the only element while playing (shown as "0" on Ready).
     if (this.state === 'ready' || this.state === 'playing' || this.state === 'paused' || this.state === 'crashing') {
       this.hud.draw(d, v, w.score, this.ui.safeTopLp(), this.reducedMotion);
+    }
+    // Multiplayer: every racer's name (green alive, grey dead), your score under them.
+    if (mpRun && this.race) {
+      const names = this.race.names();
+      this.names.draw(d, v, names, this.ui.safeTopLp());
+      this.hud.draw(d, v, this.race.score, this.ui.safeTopLp(), this.reducedMotion, NamesBar.height(names.length) + 2);
     }
     // Death flash: 15 % white, fading over 100 ms.
     if (this.flashMs < 100) fullscreenRect(d, v, 0xffffff, 0.15 * (1 - this.flashMs / 100));
@@ -593,7 +986,8 @@ export class Game {
     } else this.ui.showTap(false);
 
     if (this.debug) {
-      this.ui.setDebug(`${this.state}  fps ${this.fps.toFixed(0)}  draws ${this.draw.drawCalls + this.drawHd.drawCalls + 1}\nseed ${w.cfg.seed}  tick ${w.tick}  score ${w.score}  y ${w.y.toFixed(1)}`);
+      const room = this.session ? `\nroom ${this.session.code}  me ${this.session.myId}  players ${this.session.room?.players.length ?? 0}` : '';
+      this.ui.setDebug(`${this.state}  fps ${this.fps.toFixed(0)}  draws ${this.draw.drawCalls + this.drawHd.drawCalls + 1}\nseed ${w.cfg.seed}  tick ${w.tick}  score ${w.score}  y ${w.y.toFixed(1)}${room}`);
     }
   }
 
@@ -605,13 +999,18 @@ export class Game {
       d.rect(L.overlay, x, y, 1, bh, c, 0.8);
       d.rect(L.overlay, x + bw - 1, y, 1, bh, c, 0.8);
     };
-    if (this.state !== 'playing' && this.state !== 'crashing') return;
+    if (this.state !== 'playing' && this.state !== 'crashing' && this.state !== 'mpRacing') return;
     const hit = collides(w, w.y) !== 'none';
     box(PLAYER_X - HITBOX_W / 2, w.y - HITBOX_H / 2, HITBOX_W, HITBOX_H, hit ? 0xff0000 : 0x00ff00);
   }
 
   /** Dev/testing hook. */
   debugInfo(): Record<string, unknown> {
-    return { state: this.state, score: this.world.score, tick: this.world.tick, alive: this.world.alive, y: this.world.y, character: this.character.id, draws: this.draw.drawCalls + this.drawHd.drawCalls + 1, hiddenAt: this.hiddenAt };
+    return {
+      state: this.state, score: this.world.score, tick: this.world.tick, alive: this.world.alive, y: this.world.y,
+      character: this.character.id, draws: this.draw.drawCalls + this.drawHd.drawCalls + 1, hiddenAt: this.hiddenAt,
+      room: this.session?.room ?? null, me: this.session?.myId ?? null, seed: this.race?.seed ?? null,
+      ranking: this.pendingResults,
+    };
   }
 }

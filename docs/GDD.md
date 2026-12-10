@@ -1,9 +1,9 @@
-# É POMBA!: Game Design Document
+# EH POMBA!: Game Design Document
 
 | | |
 |---|---|
 | Version | 0.3 (implemented: MVP + v1.0) |
-| Title | **É POMBA!** (written exactly like this: capital É, exclamation mark) |
+| Title | **EH POMBA!** (written exactly like this: all capitals, no accent, exclamation mark) |
 | Language | **Português (pt-BR) only.** Every player-facing string is pt-BR (§9.1). This document stays in English for the developer. |
 | Date | 2026-12-09 |
 | Platform | Mobile web (iOS Safari, Android Chrome), portrait. Desktop browsers also work. |
@@ -59,7 +59,7 @@ There is no timer, no lives and no end. A run ends only on a collision.
 - **Near misses:** a death within 1–2 points of the best feels like "almost".
 - **Instant retry:** the cost of another try is about 1 s.
 - **Milestone celebrations** at 10 / 25 / 50 / 100 (confetti burst) give short-term goals.
-- *(After v1.0)* Racing friends on the same seeded course (see §11.8).
+- Racing up to 9 friends on the same seeded course in a multiplayer room (see §11.8).
 
 ---
 
@@ -275,7 +275,14 @@ stateDiagram-v2
     Boot --> Title: assets loaded
     Title --> Settings: Settings button
     Settings --> Title: Close
-    Title --> Ready: Play button / tap character
+    Title --> Ready: UM JOGADOR / tap character
+    Title --> MpMenu: MULTIJOGADOR
+    MpMenu --> Lobby: CRIAR SALA / ENTRAR (code)
+    Lobby --> MpMenu: back / kicked / connection lost
+    Lobby --> MpCountdown: host taps INICIAR (all ready, ≥ 2 players)
+    MpCountdown --> MpRacing: shared start time (5 s)
+    MpRacing --> Podium: everyone dead (results from the server)
+    Podium --> Lobby: VOLTAR À SALA
     Ready --> Playing: first tap (hops)
     Playing --> Crashing: collision
     Playing --> Paused: app hidden / blur
@@ -294,9 +301,9 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 | Screen | Element | Details |
 |---|---|---|
 | **Boot** | Progress bar | A thin pixel bar in the centre over the sky colour. Usually gone in < 1 s. |
-| **Title** | Logo "É POMBA!" | Bitmap font at 3×, white with a 1 lp dark shadow, in the top third. Gentle 2 lp bob. The "É" needs the custom accented glyph (§9.1). |
+| **Title** | Logo "EH POMBA!" | Bitmap font at 3×, white with a 1 lp dark shadow, in the top third. Gentle 2 lp bob. At 9 glyphs it is 216 lp wide, the full play width. |
 | | Character carousel | The selected character at 3× scale playing `idle`, standing on a small grass tile. ◀ `Previous` / `Next` ▶ buttons on each side. Swiping left/right also works. The name below it (e.g. "BIEL", "NINJA FROG": pack heroes keep their pack names) and that character's best ("RECORDE 34"). Tapping the character = Play. |
-| | Play button | `Play.png` at 3×, centred below the carousel. |
+| | Menu buttons | Two bitmap-text buttons below the carousel: **UM JOGADOR** (solo, → Ready) and **MULTIJOGADOR** (→ Multiplayer menu). |
 | | Best score | "RECORDE 41" (overall), small, above the Play button. Hidden if 0. |
 | | Settings button | `Settings.png`, bottom-left. |
 | | Sound toggle | `Volume.png`, bottom-right. Mutes all audio, with a crossed-out state. |
@@ -312,14 +319,28 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 | | Character best | The character in its dazed pose (Bia/Biel: crash pose 6, sitting with stars; pack heroes: the last `hit` frame) at 2×, next to its best. |
 | | Restart button | `Restart.png` at 3×, centred. Tapping anywhere outside Home does the same. |
 | | Home button | `Back.png` → Title (to change character or settings). |
+| **Multiplayer menu** | Name field | "SEU NOME", 1–10 characters, filtered as you type to the font's characters (uppercase; accents kept; others folded or dropped). Saved as `playerName`. |
+| | Create / join | **CRIAR SALA** (asks the server for a 5-character code), or a code field + **ENTRAR**. A `?sala=CODE` link opens this screen with the code filled in. Errors show below in pt-BR. |
+| | Back | `Back.png` → Title. |
+| **Lobby** (waiting room) | Room code | "SALA XXXXX" at 2×. Tap to share the link (Web Share API, else copied to the clipboard). |
+| | Player list | Up to 10 rows: crown for the host, name (yours in gold), character name, a check when ready. The host taps a row to arm **REMOVER**, then taps again to kick. A kicked player can't rejoin that room. |
+| | Chat | The last 5 messages and a text field (≤ 80 characters, ≤ 2 messages a second). |
+| | Character | Your character at 1× with ◀ ▶ arrows. Characters may repeat. |
+| | Status | "PRECISA DE 2 JOGADORES", "AGUARDANDO TODOS PRONTOS" or "AGUARDANDO O ANFITRIÃO". |
+| | Buttons | Back, **PRONTO** (toggle, green with a check when on), **INICIAR** (host only; enabled when everyone, host included, is ready and there are ≥ 2 players). |
+| **Countdown** | Digits | 5 → 1 at 4× (one `ui_tap` each), then "JÁ!". Every racer hovers at the start: yours in colour with a white marker above the head, the others as black shadows. |
+| **Race** | Names bar | Every racer's name at the top in 2 columns: **green** alive, **grey** dead, yours underlined. Your score sits under it. |
+| | Others | Black shadows at 55 % opacity behind your character, drawn ~200 ms in the past and interpolated. No player-player collision. No pause: a hidden tab keeps the clock and dies. After you die the course keeps scrolling so you can watch. |
+| **Podium** | Pedestals | 2nd \| 1st \| 3rd with the **player names** above (yours in gold; ties share a place). Places 4+ listed below. Last to die = 1st. |
+| | Chat + back | The room chat, and **VOLTAR À SALA** → Lobby (ready cleared for everyone). |
 
 ### 9.1 Language: pt-BR strings
 
-The whole game is in Brazilian Portuguese. All strings live in one module (`src/strings.ts`, a single `pt` object) so that no text is hard-coded in UI code. The HTML uses `<html lang="pt-BR">`. The PWA manifest uses `name: "É POMBA!"` and `short_name: "É Pomba"`. Bitmap text is drawn in uppercase.
+The whole game is in Brazilian Portuguese. All strings live in one module (`src/strings.ts`, a single `pt` object) so that no text is hard-coded in UI code. The HTML uses `<html lang="pt-BR">`. The PWA manifest uses `name: "EH POMBA!"` and `short_name: "Eh Pomba"`. Bitmap text is drawn in uppercase.
 
 | Key | Text (pt-BR) | Where |
 |---|---|---|
-| `title` | É POMBA! | Title logo, tab title, PWA name |
+| `title` | EH POMBA! | Title logo, tab title, PWA name |
 | `best` | RECORDE | Title, carousel, Game Over |
 | `newBest` | NOVO! | Game Over tag |
 | `newOverallBest` | NOVO RECORDE! | Game Over, overall best beaten |
@@ -338,7 +359,17 @@ The whole game is in Brazilian Portuguese. All strings live in one module (`src/
 | `loading` | CARREGANDO... | Boot (only if loading takes > 1 s) |
 | `credits` | ARTE: PIXEL ADVENTURE POR PIXEL FROG | Settings footer |
 | `paused` | PAUSADO | Auto-pause overlay |
-| Character names | BIA, BIEL, MASK DUDE, NINJA FROG, PINK MAN, VIRTUAL GUY | Carousel |
+| Character names | BIA, BIEL, ADAIBAS, MARQUINHO | Carousel |
+| `singlePlayer` / `multiplayer` | UM JOGADOR / MULTIJOGADOR | Title menu |
+| `yourName`, `createRoom`, `roomCode`, `join` | SEU NOME, CRIAR SALA, CÓDIGO DA SALA, ENTRAR | Multiplayer menu |
+| `connecting` | CONECTANDO... | Multiplayer menu |
+| `room`, `tapToShare`, `copied` | SALA, TOQUE PARA COMPARTILHAR, CÓDIGO COPIADO! | Lobby |
+| `ready`, `start`, `kick`, `chatHint` | PRONTO, INICIAR, REMOVER, ESCREVA AQUI | Lobby |
+| `needPlayers`, `waitingReady`, `waitingHost` | PRECISA DE 2 JOGADORES, AGUARDANDO TODOS PRONTOS, AGUARDANDO O ANFITRIÃO | Lobby status |
+| `go` | JÁ! | Countdown |
+| `results`, `backToRoom` | RESULTADO, VOLTAR À SALA | Podium |
+| `errNeedName`, `errNeedCode` | DIGITE SEU NOME, DIGITE O CÓDIGO | Multiplayer menu |
+| `errors.*` | SALA NÃO ENCONTRADA, SALA CHEIA (MÁX. 10), PARTIDA EM ANDAMENTO, VOCÊ FOI REMOVIDO DA SALA, NOME INVÁLIDO, CONEXÃO PERDIDA, NÃO FOI POSSÍVEL CRIAR A SALA | Multiplayer menu |
 
 The game remains playable without reading: Ready and Playing use icons and digits only.
 
@@ -447,7 +478,7 @@ Formats: none. The audio code is about 10 KB of JavaScript. iOS: the mute switch
 ## 11. Technical design
 
 ### 11.1 Stack and project layout
-- **Three.js** (r16x+), **TypeScript**, **Vite**. Static build hosted on **Netlify**. No backend for solo play.
+- **Three.js** (r16x+), **TypeScript**, **Vite**. Static build hosted on **Netlify**. No backend for solo play. Multiplayer rooms run on a **Cloudflare Worker + Durable Object** (`server/`, §11.8).
 - The Three.js agent skills in `.agents/skills/threejs-*` apply here.
 
 ```
@@ -470,6 +501,9 @@ src/
   audio/sound.js       # DONE: synthesized SFX + music "Céu Aberto", ducking, iOS unlock
   save.ts              # localStorage with versioned schema
   fsm.ts               # game state machine
+  net/                 # multiplayer: protocol (shared with server/), text filter, WebSocket client, clock sync
+  mp/                  # race.ts (one race on this client), session.ts (one room connection)
+server/                # Cloudflare Worker + Durable Object "Room"; roomCore.ts holds the pure room rules
 ```
 
 ### 11.2 Game state machine
@@ -483,6 +517,11 @@ src/
 | `PAUSED` | No | Tap → countdown | Dim overlay, music paused | Countdown done → `PLAYING` |
 | `CRASHING` | Only the player's death fall | Ignored | Hit-stop, shake, SFX, save stats | 600 ms → `GAME_OVER` |
 | `GAME_OVER` | No (parallax only) | After 400 ms: press → restart | Update bests, save, show the panel | Press → `READY`; Home → `TITLE` |
+| `MP_MENU` | No (parallax only) | UI | Show name/code fields | Joined → `LOBBY`; back → `TITLE` |
+| `LOBBY` | No (parallax only) | UI | Show the room | Server `start` → `MP_COUNTDOWN`; leave/kicked/lost → `MP_MENU` |
+| `MP_COUNTDOWN` | No; hover bob | Ignored | New world from the room seed | Shared start time → `MP_RACING` |
+| `MP_RACING` | Yes, driven by the shared clock | Press → hop (while alive) | — | Results received (after your own death fall) → `PODIUM` |
+| `PODIUM` | No (parallax only) | UI | Show the ranking | VOLTAR À SALA → `LOBBY` |
 
 ### 11.3 Scene and entity structure (Three.js)
 
@@ -559,17 +598,20 @@ No `new` in `step()` or the render loop after boot. Vectors are preallocated scr
 - On the first gesture: `audioContext.resume()` (needed on iOS).
 - Also: disable the context menu and long-press callout. Gamepad support (button 0) is a nice-to-have.
 
-### 11.8 Multiplayer-ready architecture (solo ships first)
-Multiplayer is **not** in MVP or v1.0, but these rules are mandatory from the MVP so it can be added later without a rewrite:
+### 11.8 Multiplayer
+These rules have held since the MVP, and multiplayer rooms are built on them:
 1. **Deterministic sim:** `sim/` is pure TypeScript and is advanced only by `step(state, pressesThisTick)`. No `Math.random`, `Date.now`, DOM or Three.js inside it. Sliding pairs use a **triangle wave** (not `Math.sin`, whose output can differ between JS engines).
 2. **Seeded course:** `seed` is a uint32 per run. `pairAt(seed, i)` uses `hash32(seed, i)` → mulberry32, so any pair can be generated directly. A late joiner can compute pair 57 without replaying 0–56.
 3. **Difficulty by pair index, not live score:** everyone gets the same course and the same speed at the same point (§5.2).
 4. **Input log:** every run records `{ seed, configVersion, presses: tick[] }`. Replaying it must reproduce the same score (this is a unit test). It also enables ghost replays later.
-5. **Net-ready state:** each player's networked state is `{ tick, y, vy, alive, score, characterId }`, which matches CLAUDE.md.
-6. **Assist flag:** runs record `assist: true/false`. Rooms will require it to be off.
+5. **Net-ready state:** each player's networked state is `{ tick, y, vy, alive }` (plus `characterId` and name in the room list), which matches CLAUDE.md.
+6. **Assist flag:** races always run with assist and easy start off.
 
-Future multiplayer sketch (post-v1.0): a realtime backend such as PartyKit or Cloudflare Durable Objects. Netlify can't hold WebSockets. The flow is room code → shared seed + start time → each client simulates locally, sends state at 10 Hz, and renders other players as semi-transparent ghosts (no player-player collision) → the last one alive wins.
-
+**Rooms (implemented):**
+- **Server:** a Cloudflare Worker (`server/src/index.ts`) with one Durable Object per room code (`idFromName(code)`). `POST /rooms` makes a 5-character code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` and marks it created; `GET /rooms/:code` upgrades to a WebSocket. All rules live in the pure `RoomCore` class (`server/src/roomCore.ts`, unit-tested in `tests/room.test.ts`); room state is in memory and lasts as long as its sockets.
+- **Rules:** at most 10 players; joining only in the lobby phase; names 1–10 characters (filtered by `src/net/text.ts`, shared with the client); the first player is host and the oldest remaining one takes over; `start` only from the host with everyone ready and ≥ 2 players; kick bans that `clientId` from the room; chat ≤ 80 characters, ≤ 2 per second, last 30 kept and replayed to joiners. Messages are typed JSON (`src/net/protocol.ts`).
+- **Race:** on `start` the server picks the seed and `startAt = now + 500 ms + 5 s` (countdown). Clients estimate the server clock offset from pings (the lowest round trip wins, `src/net/clock.ts`) and step their own world up to `floor((serverNow − startAt) / TICK_MS)`, at most 300 ticks a frame (`src/mp/race.ts`). They send state every 4 ticks (15 Hz); the server relays it in batches every 66 ms. After death a client spectates with `spectateStep` (course only). A player is dead on `died`, on disconnect, or after 5 s of silence. When nobody is alive the server ranks by death tick (last = 1st, same tick = same place), sends `results` and returns the room to the lobby with ready cleared.
+- **Client URL:** `VITE_MP_URL` (`.env.development`: `http://localhost:8787` from `npm run server:dev`; `.env.production`: the deployed workers.dev URL). The service worker only caches same-origin GETs, so the room server is never cached.
 ---
 
 ## 12. Accessibility
@@ -646,10 +688,10 @@ Goal: the core loop feels good on a real phone. One character, no polish beyond 
 - [x] Credits line ("Arte: Pixel Adventure por Pixel Frog") on the Settings panel.
 
 ### Nice-to-haves (post-v1.0)
-- [ ] **Multiplayer rooms** (§11.8): choose the backend (PartyKit or Cloudflare DO), room codes, shared seed + synced start, 10 Hz state, ghost rendering, last-alive-wins results.
+- [x] **Multiplayer rooms** (§11.8): Cloudflare Worker + Durable Object, room codes, lobby (names, characters, ready, kick, chat), shared seed + synced 5 s countdown, 15 Hz state, shadow rendering, names bar, last-alive-wins podium. (Deploy the Worker and playtest on real phones: to do.)
 - [ ] Ghost of your own best run (from the input log).
 - [ ] Daily seed: everyone plays the same course today. A local "today best".
-- [ ] Share card: render the Game Over panel to a PNG and use the Web Share API ("Fiz 41 pontos com a Bia no É POMBA!").
+- [ ] Share card: render the Game Over panel to a PNG and use the Web Share API ("Fiz 41 pontos com a Bia no EH POMBA!").
 - [ ] Extra hazard: swinging spiked ball between pairs (`traps.spikedBall`), with a fairness budget.
 - [ ] Night / sunset sky variants by score band.
 - [ ] Per-character hop sound and trail particle colour (still cosmetic).
@@ -664,7 +706,7 @@ Goal: the core loop feels good on a real phone. One character, no polish beyond 
 | Risk | Why it matters | Mitigation |
 |---|---|---|
 | **Looks like Flappy Bird** | Grass-capped vertical columns in pairs echo green pipes. | Pillars are built from varied pack tiles (dirt, brick, stone, gold) with irregular grass overhangs and no cylindrical rim. The characters are people doing double-jumps, not birds flapping wings. The palette, sounds, name, font and UI are all different. No striped ground, no medal screen, no "Get Ready" banner. |
-| **Name implies a bird** | "É POMBA!" ("it's a dove!") with no dove could confuse players, or push the art toward a bird look-alike. | Keep the name as an in-joke (decided: no dove anywhere in the game). Do **not** add a bird as the player. |
+| **Name implies a bird** | "EH POMBA!" ("it's a dove!") with no dove could confuse players, or push the art toward a bird look-alike. | Keep the name as an in-joke (decided: no dove anywhere in the game). Do **not** add a bird as the player. |
 | **Accented text** | The pack's bitmap font has no accented letters, but pt-BR needs É, Ç, Ã, Ú and others. | **Resolved:** a matching accent strip was drawn (§9.1). The remaining risk is the thin tilde (Ã, Õ), which is limited to 2 rows. Check that it reads clearly at 2× on a phone. |
 | **Custom character quality** | Bia and Biel are 1024 px art with backgrounds. Downscaled, they'll clash with the 32 px pack. | Resolved: native-resolution 64 × 64 frames (§10.3). |
 | **Mobile-web input latency / gestures** | iOS Safari double-tap zoom, scrolling and the audio unlock can wreck the feel. | `touch-action: none`, `preventDefault`, `pointerdown` (not `click`), audio resumed on the first gesture. Test on a real device in MVP. |
@@ -679,7 +721,7 @@ Goal: the core loop feels good on a real phone. One character, no polish beyond 
 2. **Bia and Biel sprites are made as part of v1.0** (see the v1.0 checklist); now 64 × 64 native frames.
 3. **The whole game is in Portuguese (pt-BR)** (§9.1).
 4. **The pack heroes keep their pack names:** Mask Dude, Ninja Frog, Pink Man, Virtual Guy.
-5. **The title is "É POMBA!"** (it replaces the working title "Minha Pomba").
+5. **The title is "EH POMBA!"** (it replaces the working title "Minha Pomba", and then "É POMBA!", changed by the creator on 2026-12-09).
 
 ### Open questions
 - None right now.
@@ -699,7 +741,7 @@ Goal: the core loop feels good on a real phone. One character, no polish beyond 
 Decisions made on the creator's behalf. Change any of them in this document before implementation.
 
 1. **Orientation:** portrait (confirmed by the creator). The landscape mock-up is used only for look and feel.
-2. **Multiplayer:** solo ships first. The architecture is multiplayer-ready from the MVP: seeded deterministic sim, input logs, difficulty by pair index (confirmed by the creator). Live rooms are post-v1.0.
+2. **Multiplayer:** solo ships first. The architecture is multiplayer-ready from the MVP: seeded deterministic sim, input logs, difficulty by pair index (confirmed by the creator). Live rooms are now implemented (§11.8).
 3. **Characters:** cosmetic only, with identical physics and hitbox (confirmed by the creator).
 4. **Unlocks:** every character is free from the start (confirmed by the creator). No other unlockables, achievements or currency.
 5. **Platform** = mobile web (PWA) on iOS Safari and Android Chrome, not native apps, per CLAUDE.md and Netlify hosting.
@@ -718,6 +760,6 @@ Decisions made on the creator's behalf. Change any of them in this document befo
 18. **UI language:** pt-BR only (confirmed by the creator). Text uses the pack bitmap font plus a custom accented glyph strip. There is no language switch.
 19. **Haptics** on Android only (the iOS web has no vibration API).
 20. **Assist-mode scores** are tracked separately so they never devalue the normal best.
-21. **Title** = "É POMBA!" (confirmed by the creator). There is no dove in the game (confirmed by the creator).
+21. **Title** = "EH POMBA!" (changed by the creator on 2026-12-09 from "É POMBA!"). There is no dove in the game (confirmed by the creator).
 22. **Pack heroes keep their pack names** (confirmed by the creator). Bia and Biel sprites are a v1.0 deliverable (confirmed by the creator); since 2026-12-09 they are 64 × 64 and the only characters.
 23. **Netlify site:** `ehpomba-jamamigames` (confirmed by the creator).

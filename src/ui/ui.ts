@@ -52,17 +52,18 @@ export interface UiHandlers {
   restart(): void;
   home(): void;
   resume(): void;
+  multiplayer(): void;
   uiTap(): void;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement): HTMLElementTagNameMap[K] {
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   parent?.appendChild(e);
   return e;
 }
 
-function canvasFromFrame(f: Frame): HTMLCanvasElement {
+export function canvasFromFrame(f: Frame): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = f.w;
   c.height = f.h;
@@ -72,7 +73,7 @@ function canvasFromFrame(f: Frame): HTMLCanvasElement {
   return c;
 }
 
-function sized(c: HTMLCanvasElement, scale: number): HTMLCanvasElement {
+export function sized(c: HTMLCanvasElement, scale: number): HTMLCanvasElement {
   c.style.width = `${c.width * scale}px`;
   c.style.height = `${c.height * scale}px`;
   c.classList.add('px');
@@ -142,7 +143,7 @@ export class Ui {
     return box;
   }
 
-  private button(icon: HTMLCanvasElement, scale: number, label: string, onClick: () => void, parent: HTMLElement): HTMLButtonElement {
+  button(icon: HTMLCanvasElement, scale: number, label: string, onClick: () => void, parent: HTMLElement): HTMLButtonElement {
     const b = el('button', 'btn', parent);
     b.type = 'button';
     b.setAttribute('aria-label', label);
@@ -156,11 +157,11 @@ export class Ui {
     return b;
   }
 
-  private packButton(name: string, scale: number, label: string, onClick: () => void, parent: HTMLElement): HTMLButtonElement {
+  packButton(name: string, scale: number, label: string, onClick: () => void, parent: HTMLElement): HTMLButtonElement {
     return this.button(canvasFromFrame(this.assets.frames(`menu.buttons.${name}`)[0]), scale, label, onClick, parent);
   }
 
-  private at(e: HTMLElement, x: number | 'center', y: number, anchor: 'top' | 'bottom' = 'top'): HTMLElement {
+  at(e: HTMLElement, x: number | 'center', y: number, anchor: 'top' | 'bottom' = 'top'): HTMLElement {
     e.style.position = 'absolute';
     if (x === 'center') {
       e.style.left = '50%';
@@ -169,6 +170,31 @@ export class Ui {
     if (anchor === 'top') e.style.top = `${y + this.layout.topExtra}px`;
     else e.style.bottom = `${y}px`;
     return e;
+  }
+
+  /**
+   * A button with a bitmap-text label on a panel-coloured plate. 2× text when it fits the
+   * view, else 1×. `variant` 'go' is green (ready, start), 'danger' red (remove).
+   */
+  textButton(label: string, onClick: () => void, parent: HTMLElement, o: { scale?: number; disabled?: boolean; variant?: 'go' | 'danger'; aria?: string } = {}): HTMLButtonElement {
+    const b = el('button', `btn tbtn${o.variant ? ` ${o.variant}` : ''}`, parent);
+    b.type = 'button';
+    b.setAttribute('aria-label', o.aria ?? label);
+    const fits = [...label].length * 16 + 16 <= (this.layout?.viewW ?? 216) - 8;
+    b.appendChild(this.text(label, o.scale ?? (fits ? 2 : 1), { maxChars: 40 }));
+    b.disabled = !!o.disabled;
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (b.disabled) return;
+      this.h.uiTap();
+      onClick();
+    });
+    return b;
+  }
+
+  get lay(): Layout {
+    return this.layout;
   }
 
   setLayout(l: Layout): void {
@@ -238,8 +264,11 @@ export class Ui {
       t.appendChild(this.at(row, 'center', 262));
     }
 
-    const play = this.packButton('play', 3, pt.a11y.play, this.h.play, t);
-    this.at(play, 'center', 284);
+    // Menu: single player (the classic run) or multiplayer rooms.
+    const menu = el('div', 'menu', t);
+    this.textButton(pt.singlePlayer, this.h.play, menu);
+    this.textButton(pt.multiplayer, this.h.multiplayer, menu);
+    this.at(menu, 'center', 290);
 
     const settings = this.packButton('settings', 2, pt.a11y.settings, this.h.openSettings, t);
     settings.style.position = 'absolute';

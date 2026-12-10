@@ -304,7 +304,7 @@ export class PlayerView {
    * the sim (interpolated); y is the hitbox centre. Frames are anchored bottom-centre on the feet
    * line (FEET_DY below y, ×zoom) and snapped to whole device pixels.
    */
-  draw(p: CharPass, x: number, y: number, vy: number, o: { zoom?: number; layer?: number; alpha?: number } = {}): void {
+  draw(p: CharPass, x: number, y: number, vy: number, o: { zoom?: number; layer?: number; alpha?: number; tint?: number } = {}): void {
     if (this.hidden) return;
     const a = this.art;
     const zoom = o.zoom ?? 1;
@@ -369,7 +369,14 @@ export class PlayerView {
       rot: Math.round(rot) * DEG,
       flash: this.flashMs > 0 ? 1 : 0,
       alpha: o.alpha,
+      ...(o.tint === undefined ? {} : { r: ((o.tint >> 16) & 255) / 255, g: ((o.tint >> 8) & 255) / 255, b: (o.tint & 255) / 255 }),
     });
+  }
+
+  /** The top of the head in lp (for markers above the character), at zoom 1. */
+  headTop(y: number): number {
+    const f = this.art.idle.frames[0];
+    return y + FEET_DY - f.h * this.art.idle.ky;
   }
 }
 
@@ -504,15 +511,54 @@ export class Hud {
     this.goldT += dtMs;
   }
 
-  draw(d: Draw2D, v: ViewCtx, score: number, safeTopLp: number, reducedMotion: boolean): void {
+  /** `below`: extra lp to push the score down (multiplayer draws the names bar above it). */
+  draw(d: Draw2D, v: ViewCtx, score: number, safeTopLp: number, reducedMotion: boolean, below = 0): void {
     const text = String(score);
     const pop = !reducedMotion && this.popT < 150 ? 1.3 - 0.3 * (this.popT / 150) : 1;
     const scale = 3 * pop;
     const w = text.length * 8 * scale;
     const x = Math.round(v.viewW / 2 - w / 2);
-    const yTop = -v.topExtra + Math.max(10, Math.ceil(safeTopLp) + 6);
+    const yTop = -v.topExtra + Math.max(10, Math.ceil(safeTopLp) + 6) + below;
     const y = Math.round(yTop - (pop - 1) * 15);
     this.font.drawOutlinedGL(d, L.hud, text, x, y, scale, this.goldT < 400);
+  }
+}
+
+/** Multiplayer: every racer's name at the top, green while alive and grey once dead. */
+export const NAME_ALIVE = 0x6cc33f;
+export const NAME_DEAD = 0x8a8a8a;
+const NAME_ROW = 13;
+
+export class NamesBar {
+  constructor(private font: BitmapFont) {}
+
+  /** Height in lp of the bar for n names (2 columns). */
+  static height(n: number): number {
+    return Math.ceil(n / 2) * NAME_ROW;
+  }
+
+  /** Draws the names in 2 columns; returns the bar's bottom y. Your own name gets a marker. */
+  draw(d: Draw2D, v: ViewCtx, names: { name: string; alive: boolean; me: boolean }[], safeTopLp: number): number {
+    const top = -v.topExtra + Math.max(4, Math.ceil(safeTopLp) + 2);
+    const colW = Math.floor(v.viewW / 2);
+    names.forEach((n, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const label = n.name;
+      const x = col * colW + 6;
+      const y = top + row * NAME_ROW;
+      const c = n.alive ? NAME_ALIVE : NAME_DEAD;
+      const tint = { r: ((c >> 16) & 255) / 255, g: ((c >> 8) & 255) / 255, b: (c & 255) / 255 };
+      for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, label, x + ox, y + oy, 1, 'black');
+      this.font.drawGL(d, L.hud + 0.5, label, x, y, 1, 'white', tint);
+      if (n.me) {
+        // Your own name is underlined.
+        const w = this.font.width(label);
+        d.rect(L.hud, x - 1, y + 9, w + 2, 3, 0x000000);
+        d.rect(L.hud + 0.5, x, y + 10, w, 1, c);
+      }
+    });
+    return top + NamesBar.height(names.length);
   }
 }
 
