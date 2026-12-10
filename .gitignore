@@ -3,3 +3,6 @@ dist/
 .playwright-mcp/
 *.log
 transcript.txt
+
+# Local Netlify folder
+.netlify
