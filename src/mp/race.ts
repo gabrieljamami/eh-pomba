@@ -7,10 +7,16 @@
  * past, interpolated between snapshots. After your death (or from the start, for a player who
  * joined mid-race or sat the round out) you watch one living player: the course then runs
  * REMOTE_DELAY_TICKS behind the clock so it lines up with that player.
+ *
+ * Vaquinha (shared lives): after a death the own course waits (the world is frozen) until the
+ * server grants a life and RESPAWN_TICKS have passed; the player then comes back where it died
+ * and the course runs `lag` ticks behind the race clock from then on. Every player reports its
+ * lag, so others are drawn where they really are on the course: the course is the same
+ * function of its tick for everyone, and `scrollAt` gives its scroll at any tick.
  */
-import { TICK_MS } from '../config';
-import type { PlayerInfo, RemoteState } from '../net/protocol';
-import { createWorld, spectateStep, step, type WorldState } from '../sim/world';
+import { INVULN_TICKS, RESPAWN_TICKS, TICK_MS } from '../config';
+import type { Mode, PlayerInfo, RemoteState } from '../net/protocol';
+import { createWorld, respawn, spectateStep, step, type WorldState } from '../sim/world';
 
 /** Most ticks simulated in one frame (5 s), so a long-hidden tab catches up over a few frames. */
 const MAX_CATCH_UP = 300;
@@ -19,7 +25,7 @@ export const REMOTE_DELAY_TICKS = 12;
 /** How long a watched player's death is shown before switching to another one. */
 export const WATCH_SWITCH_MS = 1000;
 
-export type NameState = 'alive' | 'dead' | 'waiting';
+export type NameState = 'alive' | 'dead' | 'waiting' | 'respawn';
 
 export interface NameEntry {
   name: string;
@@ -39,6 +45,8 @@ export interface Remote {
   hops: number;
   /** Local time (ms) the death was noticed, for switching away from a watched player. */
   diedAt: number | null;
+  /** Vaquinha: eliminated (out of the race for good; `alive` alone may come back). */
+  out: boolean;
 }
 
 export class MpRace {
@@ -55,6 +63,20 @@ export class MpRace {
   watchId: string | null = null;
   /** Room players not in this race (they play the next round), in join order. */
   waiting: { id: string; name: string }[] = [];
+  /** Vaquinha: lives left in the shared pool, and lives each racer took. */
+  pool: number;
+  readonly livesUsed = new Map<string, number>();
+  /** Vaquinha: ticks the own course is behind the race clock (grows by each respawn wait). */
+  lag = 0;
+  /** Vaquinha: own deaths so far (sent with each death so the server counts it once). */
+  deaths = 0;
+  /** Vaquinha: local time the own player comes back (a life was granted), else null. */
+  respawnAt: number | null = null;
+  /** Vaquinha: the own player is out (died with the pool empty). */
+  out = false;
+  /** A course with no player, stepped on demand: scrolls[t] is the course scroll at tick t. */
+  private timeline: WorldState;
+  private scrolls: number[] = [0];
 
   constructor(
     readonly seed: number,
@@ -62,7 +84,12 @@ export class MpRace {
     readonly startAtLocal: number,
     racers: PlayerInfo[],
     readonly myId: string,
+    readonly mode: Mode = 'normal',
+    pool = 0,
   ) {
+    this.pool = pool;
+    this.timeline = createWorld({ seed, assist: false, easyStart: false });
+    this.timeline.alive = false;
     this.world = createWorld({ seed, assist: false, easyStart: false });
     this.spectator = !racers.some((r) => r.id === myId);
     if (this.spectator) this.world.alive = false;
@@ -70,7 +97,7 @@ export class MpRace {
     for (const r of racers) {
       if (r.id === myId) continue;
       this.remotes.set(r.id, {
-        id: r.id, name: r.name, characterId: r.characterId, alive: true, snaps: [], deathShown: false, hops: 0, diedAt: null,
+        id: r.id, name: r.name, characterId: r.characterId, alive: true, snaps: [], deathShown: false, hops: 0, diedAt: null, out: false,
       });
     }
   }
@@ -84,9 +111,48 @@ export class MpRace {
     return (now - this.startAtLocal) / TICK_MS;
   }
 
-  /** The clock the world follows: the race clock while alive, REMOTE_DELAY_TICKS behind it after. */
+  get vaquinha(): boolean {
+    return this.mode === 'vaquinha';
+  }
+
+  /** Vaquinha: dead but not out (waiting for the server's answer or for the respawn). */
+  get respawning(): boolean {
+    return this.vaquinha && !this.world.alive && !this.out && !this.spectator;
+  }
+
+  /** The lag to report: while waiting to respawn it grows with the clock. */
+  currentLag(now: number): number {
+    return this.respawning ? Math.max(0, Math.floor(this.clock(now)) - this.world.tick) : this.lag;
+  }
+
+  /**
+   * The clock the world follows: the race clock (minus the own lag) while alive; frozen while
+   * waiting to respawn; REMOTE_DELAY_TICKS (plus the watched player's lag) behind it when watching.
+   */
   worldClock(now: number): number {
-    return this.clock(now) - (this.world.alive ? 0 : REMOTE_DELAY_TICKS);
+    if (this.world.alive) return this.clock(now) - this.lag;
+    if (this.respawning) return this.world.tick;
+    const w = this.watched;
+    return this.clock(now) - REMOTE_DELAY_TICKS - (w ? this.remoteLag(w) : 0);
+  }
+
+  /** A remote player's lag as of its newest snapshot. */
+  remoteLag(r: Remote): number {
+    return r.snaps[r.snaps.length - 1]?.lag ?? 0;
+  }
+
+  /** The course scroll at a (fractional) tick, the same for every player. */
+  scrollAt(tick: number): number {
+    if (tick <= 0) return 0;
+    const hi = Math.ceil(tick);
+    for (let n = 0; this.scrolls.length <= hi && n < 20_000; n++) {
+      spectateStep(this.timeline);
+      this.scrolls.push(this.timeline.scroll);
+    }
+    const lo = Math.floor(tick);
+    const a = this.scrolls[Math.min(lo, this.scrolls.length - 1)];
+    const b = this.scrolls[Math.min(hi, this.scrolls.length - 1)];
+    return a + (b - a) * (tick - lo);
   }
 
   /** Interpolation between the world's last two ticks for drawing. */
@@ -98,21 +164,60 @@ export class MpRace {
    * Steps the world up to the race clock. `hop(tickTime)` decides each own-player tick (the
    * caller consumes input up to that local time); `onTick(hop)` runs after each alive step.
    */
-  advance(now: number, hop: (tickTime: number, w: WorldState) => boolean, onTick: (hop: boolean) => void): void {
+  advance(now: number, hop: (tickTime: number, w: WorldState) => boolean, onTick: (hop: boolean) => void, onRespawn: () => void = () => {}): void {
     const w = this.world;
+    // Vaquinha: back where it died, once the life is granted and the wait is over.
+    if (this.respawnAt !== null && now >= this.respawnAt && !w.alive) {
+      this.respawnAt = null;
+      respawn(w, INVULN_TICKS);
+      this.lag = Math.max(0, Math.floor(this.clock(now)) - w.tick);
+      onRespawn();
+    }
+    // Watching in Vaquinha: a player further behind on the course means going back. The
+    // course is a pure function of the tick, so rebuild it and fast-forward. (A small step
+    // back, like the watch delay right after a death, just waits instead, as in Normal.)
+    const target = Math.floor(this.worldClock(now));
+    if (this.vaquinha && !w.alive && !this.respawning && target < w.tick - REMOTE_DELAY_TICKS - 2) {
+      Object.assign(w, createWorld(w.cfg), { alive: false });
+      for (let n = 0; w.tick < target && n < 100_000; n++) spectateStep(w);
+    }
     for (let n = 0; w.tick < Math.floor(this.worldClock(now)) && n < MAX_CATCH_UP; n++) {
       if (w.alive) {
-        const h = hop(this.startAtLocal + (w.tick + 1) * TICK_MS, w);
+        const h = hop(this.startAtLocal + (w.tick + this.lag + 1) * TICK_MS, w);
         step(w, h);
         if (!w.alive) {
           this.myScore = w.score;
           this.myDeathTick = w.tick;
+          this.deaths++;
         }
         onTick(h);
       } else {
         spectateStep(w);
       }
     }
+  }
+
+  /** Vaquinha: the server's answer to a death. Returns whether it was about the own player. */
+  onLife(id: string, pool: number, used: number, granted: boolean, now: number): boolean {
+    this.pool = pool;
+    this.livesUsed.set(id, used);
+    if (id !== this.myId) {
+      const r = this.remotes.get(id);
+      if (r && !granted) {
+        r.out = true;
+        r.alive = false;
+      }
+      return false;
+    }
+    if (granted) {
+      // RESPAWN_TICKS after the death on the race clock (at once if the answer came late).
+      const deathAt = this.startAtLocal + ((this.myDeathTick ?? this.world.tick) + this.lag) * TICK_MS;
+      this.respawnAt = Math.max(now, deathAt + RESPAWN_TICKS * TICK_MS);
+    } else {
+      this.out = true;
+      this.respawnAt = null;
+    }
+    return true;
   }
 
   /** The own score to show: live while alive, frozen at death. */
@@ -145,6 +250,11 @@ export class MpRace {
     return (this.watchId && this.remotes.get(this.watchId)) || null;
   }
 
+  /** Can be watched: flying (Vaquinha: still in the race, even while waiting to respawn). */
+  private watchable(r: Remote): boolean {
+    return this.vaquinha ? !r.out : r.alive;
+  }
+
   /** Switches to the next (dir 1) or previous (dir −1) living player. Returns whether it changed. */
   watchNext(dir: 1 | -1): boolean {
     const list = this.ordered();
@@ -153,7 +263,7 @@ export class MpRace {
     const from = i >= 0 ? i : dir > 0 ? -1 : n;
     for (let k = 1; k <= n; k++) {
       const c = list[(((from + dir * k) % n) + n) % n];
-      if (c.alive && c.id !== this.watchId) {
+      if (this.watchable(c) && c.id !== this.watchId) {
         this.watchId = c.id;
         return true;
       }
@@ -167,8 +277,8 @@ export class MpRace {
    */
   ensureWatch(now: number): void {
     const w = this.watched;
-    if (w && !w.alive && w.diedAt === null) w.diedAt = now;
-    if (w && (w.alive || now - (w.diedAt ?? now) < WATCH_SWITCH_MS)) return;
+    if (w && !this.watchable(w) && w.diedAt === null) w.diedAt = now;
+    if (w && (this.watchable(w) || now - (w.diedAt ?? now) < WATCH_SWITCH_MS)) return;
     this.watchNext(1);
   }
 
@@ -182,7 +292,9 @@ export class MpRace {
       if (last && s.vy < last.vy - 1) r.hops++;
       r.snaps.push(s);
       if (r.snaps.length > 40) r.snaps.shift();
-      if (!s.alive) r.alive = false;
+      // Vaquinha: a death is undone by a respawn (until the player is out).
+      if (this.vaquinha) r.alive = s.alive && !r.out;
+      else if (!s.alive) r.alive = false;
     }
   }
 
@@ -191,38 +303,66 @@ export class MpRace {
    * waiting for the next round.
    */
   setRoom(players: PlayerInfo[]): void {
+    // Vaquinha: the server may rule you out without a 'life' (e.g. silent for too long).
+    const me = players.find((p) => p.id === this.myId);
+    if (this.vaquinha && !this.spectator && me && !me.alive && !this.out) {
+      this.out = true;
+      this.respawnAt = null;
+      this.world.alive = false;
+    }
     for (const r of this.remotes.values()) {
       const p = players.find((q) => q.id === r.id);
-      if (!p || !p.alive) r.alive = false;
+      if (!p || !p.alive) {
+        r.alive = false;
+        r.out = true;
+      }
     }
     this.waiting = players.filter((p) => !this.order.some((o) => o.id === p.id)).map((p) => ({ id: p.id, name: p.name }));
   }
 
-  /** A remote player's y and vy at a (fractional) tick, interpolated between snapshots. */
+  /**
+   * A remote player's y and vy at a (fractional) race-clock tick, interpolated between
+   * snapshots (placed on the race clock: their course tick plus their lag).
+   */
   remoteAt(r: Remote, tick: number): { y: number; vy: number } | null {
     const s = r.snaps;
     if (!s.length) return null;
-    if (tick <= s[0].tick) return { y: s[0].y, vy: s[0].vy };
+    const at = (x: RemoteState) => x.tick + (x.lag ?? 0);
+    if (tick <= at(s[0])) return { y: s[0].y, vy: s[0].vy };
     for (let k = s.length - 1; k >= 0; k--) {
       const a = s[k];
-      if (a.tick > tick) continue;
+      if (at(a) > tick) continue;
       const b = s[k + 1];
-      if (!b) {
-        // Past the newest snapshot: carry on along vy for a few ticks at most.
-        const dt = Math.min(tick - a.tick, REMOTE_DELAY_TICKS);
+      // Past the newest snapshot (or waiting to respawn, frozen): carry on along vy briefly.
+      if (!b || !a.alive) {
+        const dt = a.alive ? Math.min(tick - at(a), REMOTE_DELAY_TICKS) : 0;
         return { y: a.y + a.vy * dt, vy: a.vy };
       }
-      const f = (tick - a.tick) / (b.tick - a.tick);
+      const f = (tick - at(a)) / (at(b) - at(a));
       return { y: a.y + (b.y - a.y) * f, vy: a.vy + (b.vy - a.vy) * f };
     }
     return { y: s[0].y, vy: s[0].vy };
   }
 
+  /**
+   * Vaquinha: how far right of you (lp) a remote player is on the course right now (0 when
+   * both are at the same course tick, e.g. always in Normal). `myTick` is the drawn own tick.
+   */
+  remoteOffset(r: Remote, now: number, myTick: number): number {
+    if (!this.vaquinha) return 0;
+    const theirs = this.clock(now) - this.remoteLag(r);
+    return this.scrollAt(theirs) - this.scrollAt(myTick);
+  }
+
   /** Names bar entries: racers in join order (alive or not), then the players waiting. */
   names(): NameEntry[] {
     const racers: NameEntry[] = this.order.map((o) => {
-      const alive = o.id === this.myId ? this.world.alive : (this.remotes.get(o.id)?.alive ?? false);
-      return { name: o.name, me: o.id === this.myId, state: alive ? 'alive' : 'dead', watched: o.id === this.watchId };
+      const me = o.id === this.myId;
+      const r = this.remotes.get(o.id);
+      const alive = me ? this.world.alive : (r?.alive ?? false);
+      const out = me ? !this.vaquinha || this.out : !this.vaquinha || (r?.out ?? true);
+      const state: NameState = alive ? 'alive' : out ? 'dead' : 'respawn';
+      return { name: o.name, me, state, watched: o.id === this.watchId };
     });
     const waiting: NameEntry[] = this.waiting.map((p) => ({ name: p.name, me: p.id === this.myId, state: 'waiting', watched: false }));
     return [...racers, ...waiting];

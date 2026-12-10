@@ -121,25 +121,6 @@ export const ICONS = {
     '..#g#....',
     '...#.....',
   ],
-  /** Change character (multiplayer results), drawn like the pack's 15 × 16 Back button. */
-  person: [
-    '...............',
-    '...nnnnnnnnn...',
-    '..nwwwwwwwwwn..',
-    '.nwwwwnnnwwwwn.',
-    '.nwwwnnnnnwwwn.',
-    '.nwwwnnnnnwwwn.',
-    '.nwwwwnnnwwwwn.',
-    '.nwwwwwwwwwwwn.',
-    '.nwwnnnnnnnwwn.',
-    '.nwnnnnnnnnnwn.',
-    '.nwnnnnnnnnnwn.',
-    '.nwwwwwwwwwwwn.',
-    '.nnwwwwwwwwwnn.',
-    '.nnnnnnnnnnnnn.',
-    '..nnnnnnnnnnn..',
-    '...............',
-  ],
   /** Voice chat: the mic is muted (tap to talk), like the pack's 21 × 22 buttons. */
   micOff: [
     '.....................',
@@ -213,6 +194,20 @@ export const ICONS = {
     '#w#####w#',
     '#wwwwwww#',
     '#########',
+  ],
+  /** Vaquinha: the shared pool of lives (a little cow), 13 × 11. */
+  cow: [
+    '.##.......##.',
+    '#yy#.....#yy#',
+    '.#yy#####yy#.',
+    '..#wwkkwww#..',
+    '##wkkkwwwkw##',
+    '#wwwkwwwkkww#',
+    '.##wwwwwwww#.',
+    '..#ppppppp#..',
+    '..#pkpppkp#..',
+    '..#ppppppp#..',
+    '...#######...',
   ],
 } as const;
 

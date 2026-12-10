@@ -26,16 +26,27 @@ interface Peer {
 /** Player ids are `p<n>`: the lower number offers. */
 const idNum = (id: string) => Number(id.replace(/\D/g, '')) || 0;
 
-/** Microphone capture and peer connections are available (they need a secure context). */
-export function voiceSupported(): boolean {
-  return typeof RTCPeerConnection !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && window.isSecureContext !== false;
+/** Why voice can't work here (null: it can). Capture and peer connections need a secure context. */
+export function voiceMissing(): string | null {
+  if (window.isSecureContext === false) return 'INSECURE';
+  if (typeof RTCPeerConnection === 'undefined') return 'NO WEBRTC';
+  if (!navigator.mediaDevices?.getUserMedia) return 'NO MEDIADEVICES';
+  return null;
 }
+
+export function voiceSupported(): boolean {
+  return voiceMissing() === null;
+}
+
+const errName = (e: unknown) => String((e as { name?: string } | null)?.name ?? e);
 
 export class VoiceMesh {
   private peers = new Map<string, Peer>();
   private track: MediaStreamTrack | null = null;
   private outputMuted = false;
   private closed = false;
+  /** Why the last setMic(true) failed (an error name, for ?debug). */
+  lastError = '';
   /** The mic stopped on its own (device lost, call on the phone). */
   onMicLost: () => void = () => {};
 
@@ -102,15 +113,24 @@ export class VoiceMesh {
       return 'off';
     }
     if (this.track) return 'on';
-    if (!voiceSupported()) return 'unsupported';
+    this.lastError = voiceMissing() ?? '';
+    if (this.lastError) return 'unsupported';
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
     } catch (e) {
-      const name = (e as { name?: string } | null)?.name;
-      return name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'unsupported';
+      this.lastError = errName(e);
+      if (this.lastError === 'NotAllowedError' || this.lastError === 'SecurityError') return 'denied';
+      // Some browsers reject the processing constraints: try a plain mic once.
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e2) {
+        this.lastError = errName(e2);
+        console.warn('mic:', e, e2);
+        return this.lastError === 'NotAllowedError' || this.lastError === 'SecurityError' ? 'denied' : 'unsupported';
+      }
     }
     const track = stream.getAudioTracks()[0];
     if (this.closed || !track) {

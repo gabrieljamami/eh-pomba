@@ -1,15 +1,15 @@
 /**
  * Multiplayer screens (GDD §9): the room menu (name, create, join by code), the lobby
  * (code and invite, players, chat, character, ready, start, kick), the countdown, the spectate bar, and
- * the results (a bar chart revealed from last place, the winner, then the play-again vote and
- * a character picker for the next race).
+ * the results (a bar chart revealed from last place, the winner, then the play-again vote with
+ * your character and ◀ ▶ at the top to change it for the next race).
  * Built from the Ui building blocks, laid out in lp on the 384 lp play height (the `at`
  * helper adds topExtra). Screens with text fields are built once and then updated in parts,
  * so a room update never closes the phone keyboard or loses what is being typed. The voice-chat
  * mic button sits in the chat row (lobby, results) and in the top-left corner during a race.
  */
 import type { BitmapFont } from '../render/font';
-import type { ChatMsg, PlayerInfo, RankEntry } from '../net/protocol';
+import { MODES, type ChatMsg, type Mode, type PlayerInfo, type RankEntry } from '../net/protocol';
 import { CHAT_MAX, cleanCode, CODE_LEN, filterTyping, NAME_MAX } from '../net/text';
 import { pt } from '../strings';
 import { iconCanvas } from './icons';
@@ -31,6 +31,8 @@ export interface MpHandlers {
   watchPrev(): void;
   watchNext(): void;
   toggleMic(): void;
+  /** Room menu: the mode for rooms you create. */
+  setMode(mode: Mode): void;
 }
 
 export interface MenuData {
@@ -38,6 +40,7 @@ export interface MenuData {
   code: string;
   busy: boolean;
   error: string | null;
+  mode: Mode;
 }
 
 export interface LobbyData {
@@ -52,6 +55,7 @@ export interface LobbyData {
   /** Your character (the local selection, ahead of the server's echo). */
   myCharacter: string;
   micOn: boolean;
+  mode: Mode;
 }
 
 export interface ResultsData {
@@ -62,9 +66,10 @@ export interface ResultsData {
   chat: ChatMsg[];
   voted: boolean;
   status: string | null;
-  /** Your character's name (the picker). */
+  /** Your character's name (shown at the top with the vote). */
   characterName: string;
   micOn: boolean;
+  mode: Mode;
 }
 
 /** How much of the results is on screen. */
@@ -99,9 +104,12 @@ const CHART_ROW = 12;
 const CHART_NAME_W = 82;
 const CHART_SCORE_W = 26;
 const STATUS_Y = 248;
-/** Results, character picker: where the game draws your character (feet line, in the chart's place). */
-export const PICK_CHAR_FEET = 196;
 const RESULTS_CHAT_Y = 260;
+/** Vaquinha results: the lives-used column (cow + count). */
+const LIVES_W = 26;
+/** Vaquinha results: the status and chat sit lower, under the two award lines. */
+const VQ_STATUS_Y = 272;
+const VQ_CHAT_Y = 284;
 const BAR_GOLD = '#F6C343';
 const BAR_BLUE = '#5FB6E6';
 
@@ -125,15 +133,18 @@ export class MpUi {
   } | null = null;
   private micRace: HTMLDivElement;
   private micRaceKey = '';
+  private poolEl: HTMLDivElement;
+  private poolKey = '';
+  private modeButtons = new Map<Mode, HTMLButtonElement>();
+  private modeHint: HTMLDivElement | null = null;
   private inviteTimer: ReturnType<typeof setTimeout> | null = null;
   private resultsParts: {
     rows: { el: HTMLDivElement; id: string; slot: HTMLSpanElement; mic: HTMLSpanElement; bar: HTMLDivElement | null; w: number }[];
     winner: HTMLDivElement; chart: HTMLDivElement; others: HTMLDivElement; vote: HTMLDivElement; status: HTMLDivElement;
-    chat: HTMLDivElement; buttons: HTMLDivElement; picker: HTMLDivElement; pickName: HTMLDivElement; mic: HTMLSpanElement;
+    chat: HTMLDivElement; buttons: HTMLDivElement; myName: HTMLDivElement; mic: HTMLSpanElement;
+    /** Vaquinha: the two award lines (shown with the winner). */
+    awards: HTMLDivElement | null;
   } | null = null;
-  /** Results: the character picker is open (in place of the chart). */
-  private pickOpen = false;
-  private shown: RevealState = { rows: 0, winner: false, vote: false };
   private lastResults: ResultsData | null = null;
   private kickArmed: string | null = null;
   private last: LobbyData | null = null;
@@ -149,8 +160,9 @@ export class MpUi {
     this.results = el('div', 'screen', ui.root);
     this.spectate = el('div', 'screen', ui.root);
     this.micRace = el('div', 'screen', ui.root);
+    this.poolEl = el('div', 'screen', ui.root);
     this.toastEl = el('div', 'screen', ui.root);
-    for (const s of [this.menu, this.lobby, this.countdown, this.results, this.spectate, this.micRace, this.toastEl]) s.hidden = true;
+    for (const s of [this.menu, this.lobby, this.countdown, this.results, this.spectate, this.micRace, this.poolEl, this.toastEl]) s.hidden = true;
   }
 
   // -------------------------------------------------------------------------
@@ -277,10 +289,23 @@ export class MpUi {
     });
     m.appendChild(this.ui.at(this.nameField.root, 'center', 74));
 
-    const create = this.ui.textButton(pt.createRoom, () => this.h.create(this.nameField!.get()), m);
-    this.ui.at(create, 'center', 118);
+    // The mode for a new room: NORMAL or VAQUINHA (shared lives), the picked one in green.
+    const modes = el('div', 'row', m);
+    this.ui.at(modes, 'center', 116);
+    modes.appendChild(this.label(pt.mode, 1));
+    this.modeButtons.clear();
+    for (const mode of MODES) {
+      const b = this.ui.textButton(pt.modes[mode], () => this.h.setMode(mode), modes, { scale: 1 });
+      this.modeButtons.set(mode, b);
+    }
+    this.modeHint = el('div', 'status', m);
+    this.ui.at(this.modeHint, 'center', 140);
+    this.setMenuMode(d.mode);
 
-    m.appendChild(this.ui.at(this.label(pt.roomCode), 'center', 168));
+    const create = this.ui.textButton(pt.createRoom, () => this.h.create(this.nameField!.get()), m);
+    this.ui.at(create, 'center', 156);
+
+    m.appendChild(this.ui.at(this.label(pt.roomCode), 'center', 204));
     const row = el('div', 'row', m);
     this.codeField = this.field({
       chars: CODE_LEN, scale: 2, placeholder: '', value: code, aria: pt.roomCode,
@@ -289,14 +314,23 @@ export class MpUi {
     });
     row.appendChild(this.codeField.root);
     const join = this.ui.textButton(pt.join, () => this.h.join(this.nameField!.get(), this.codeField!.get()), row);
-    this.ui.at(row, 'center', 180);
+    this.ui.at(row, 'center', 216);
     this.menuButtons = [create, join];
 
     this.menuStatus = el('div', 'status', m);
-    this.ui.at(this.menuStatus, 'center', 228);
+    this.ui.at(this.menuStatus, 'center', 262);
     const back = this.ui.packButton('back', 2, pt.a11y.home, this.h.back, m);
     Object.assign(back.style, { position: 'absolute', left: '6px', bottom: 'calc(6px + var(--safe-bottom))' });
     this.setMenuStatus(d.busy, d.error);
+  }
+
+  /** Marks the picked mode (green, pressed) and explains Vaquinha under it. */
+  setMenuMode(mode: Mode): void {
+    for (const [m, b] of this.modeButtons) {
+      b.classList.toggle('go', m === mode);
+      b.setAttribute('aria-pressed', String(m === mode));
+    }
+    this.modeHint?.replaceChildren(...(mode === 'vaquinha' ? [this.label(pt.vaquinha.hint, 1, { gold: true })] : []));
   }
 
   setMenuStatus(busy: boolean, error: string | null): void {
@@ -331,7 +365,8 @@ export class MpUi {
     const code = el('div', 'room-code', top);
     code.setAttribute('aria-label', `${pt.room} ${d.code}`);
     // The text canvases have room above for accents and below for the outline: trim it.
-    code.appendChild(this.label(pt.room, 1)).style.margin = '-2px 0 -3px';
+    const roomLabel = d.mode === 'vaquinha' ? `${pt.room} - ${pt.modes.vaquinha}` : pt.room;
+    code.appendChild(this.label(roomLabel, 1)).style.margin = '-2px 0 -3px';
     code.appendChild(this.label(d.code, 2, { gold: true })).style.margin = '-4px 0 -6px';
     const invite = this.ui.textButton(pt.invite, this.h.share, top, { scale: 1, variant: 'share', aria: pt.a11y.invite });
     invite.prepend(sized(iconCanvas('share'), 1));
@@ -506,6 +541,41 @@ export class MpUi {
     g.replaceChildren(this.ui.at(slot, 4, y));
   }
 
+  /**
+   * Vaquinha: the shared pool at the right during a race, `y` lp from the play top: a cow and
+   * the lives left, with a warning under it at 1 and at 0 (null hides it).
+   */
+  showPool(n: number | null, y = 0): void {
+    const key = n === null ? '' : `${n}|${y}`;
+    if (key === this.poolKey) return;
+    this.poolKey = key;
+    const g = this.poolEl;
+    g.hidden = n === null;
+    if (n === null) return g.replaceChildren();
+    const box = el('div', 'pool');
+    box.setAttribute('role', 'status');
+    box.setAttribute('aria-label', `${pt.modes.vaquinha}: ${n} ${pt.vaquinha.lives}`);
+    const row = el('div', 'row', box);
+    row.appendChild(sized(iconCanvas('cow'), 2));
+    row.appendChild(this.label(String(n), 2, { gold: n <= 1 }));
+    if (n <= 1) {
+      const warn = this.label(n === 0 ? pt.vaquinha.empty : pt.vaquinha.lastLife, 1, { gold: true });
+      warn.classList.add('warn');
+      box.appendChild(warn);
+    }
+    Object.assign(box.style, { position: 'absolute', right: '4px', top: `${y + this.ui.lay.topExtra}px` });
+    g.replaceChildren(box);
+  }
+
+  /** Vaquinha: the pool counter jumps when a life is taken. */
+  bumpPool(): void {
+    const box = this.poolEl.firstElementChild as HTMLElement | null;
+    if (!box) return;
+    box.classList.remove('bump');
+    void box.offsetWidth; // restart the animation
+    box.classList.add('bump');
+  }
+
   /** A one-line message for `ms`, `y` lp from the play top (e.g. "ANA ENTROU"). */
   toast(text: string, y: number, ms = 2500): void {
     const t = this.toastEl;
@@ -539,11 +609,12 @@ export class MpUi {
     const score = first[0]?.score ?? 0;
     winner.appendChild(this.ui.at(this.label(`${score} ${pt.score}`, 1), 'center', WINNER_SCORE_Y));
 
-    // The chart: place 1 on top; bars sized by score.
+    // The chart: place 1 on top; bars sized by score. Vaquinha adds the lives each player took.
+    const vq = d.mode === 'vaquinha';
     const chart = el('div', 'chart', g);
     this.ui.at(chart, 'center', CHART_TOP);
     chart.style.width = `${viewW - 8}px`;
-    const barMax = viewW - 8 - 9 - CHART_NAME_W - CHART_SCORE_W - 12;
+    const barMax = viewW - 8 - 9 - CHART_NAME_W - CHART_SCORE_W - 12 - (vq ? LIVES_W : 0);
     const max = Math.max(1, ...d.ranking.map((r) => r.score));
     const rows = d.ranking.map((r) => {
       const row = el('div', 'crow', chart);
@@ -556,42 +627,72 @@ export class MpUi {
       bar.style.background = r.place === 1 ? BAR_GOLD : BAR_BLUE;
       const w = Math.max(2, Math.round((r.score / max) * barMax));
       row.appendChild(this.label(String(r.score), 1));
+      if (vq) {
+        const lives = el('span', 'row lives', row);
+        lives.style.width = `${LIVES_W}px`;
+        lives.setAttribute('aria-label', `${r.lives ?? 0} ${pt.vaquinha.lives}`);
+        lives.appendChild(sized(iconCanvas('cow'), 1));
+        lives.appendChild(this.label(String(r.lives ?? 0), 1));
+      }
       return { el: row, id: r.id, slot, mic, bar, w };
     });
+    // Vaquinha: who took the fewest lives (the contributor) and the most (the drainer).
+    const chartEnd = CHART_TOP + d.ranking.length * CHART_ROW;
+    let awards: HTMLDivElement | null = null;
+    if (vq && d.ranking.length) {
+      awards = el('div', 'chart', g);
+      this.ui.at(awards, 'center', chartEnd + 2);
+      awards.style.width = `${viewW - 8}px`;
+      const used = (r: RankEntry) => r.lives ?? 0;
+      const min = Math.min(...d.ranking.map(used));
+      const most = Math.max(...d.ranking.map(used));
+      const names = (list: RankEntry[]) => list.slice(0, 2).map((r) => r.name).join(', ') + (list.length > 2 ? ` +${list.length - 2}` : '');
+      const line = (label: string, value: string) => {
+        const row = el('div', 'crow award', awards!);
+        row.style.height = `${CHART_ROW}px`;
+        row.appendChild(this.label(label, 1, { gold: true }));
+        if (value) row.appendChild(this.label(value, 1, { maxChars: 15 }));
+      };
+      if (min === most) {
+        line(pt.vaquinha.tie, `(${min})`);
+      } else {
+        line(pt.vaquinha.contributor, `${names(d.ranking.filter((r) => used(r) === min))} (${min})`);
+        line(pt.vaquinha.drainer, `${names(d.ranking.filter((r) => used(r) === most))} (${most})`);
+      }
+    }
     // Everyone else in the room (joined mid-race or sat it out): names only, shown with the vote.
     const others = el('div', 'chart', g);
-    this.ui.at(others, 'center', CHART_TOP + d.ranking.length * CHART_ROW);
+    this.ui.at(others, 'center', chartEnd + (awards ? 2 + 2 * CHART_ROW : 0));
     others.style.width = `${viewW - 8}px`;
 
     const vote = el('div', '', g);
     const status = el('div', 'status', vote);
-    this.ui.at(status, 'center', STATUS_Y);
+    this.ui.at(status, 'center', vq ? VQ_STATUS_Y : STATUS_Y);
+    const chatY = vq ? VQ_CHAT_Y : RESULTS_CHAT_Y;
     const chat = el('div', '', vote);
-    this.ui.at(chat, 'center', RESULTS_CHAT_Y);
-    const chatIn = this.chatInput(vote, RESULTS_CHAT_Y + RESULTS_CHAT_LINES * ROW_H + 2);
+    this.ui.at(chat, 'center', chatY);
+    const chatIn = this.chatInput(vote, chatY + RESULTS_CHAT_LINES * ROW_H + 2);
     this.chatField = chatIn.field;
     this.chatField.set(typed);
     const buttons = el('div', 'row bottom-row', vote);
     Object.assign(buttons.style, { position: 'absolute', left: '4px', right: '4px', bottom: 'calc(4px + var(--safe-bottom))' });
 
-    // The character picker for the next race, in the chart's place (the game draws your
-    // character, feet at PICK_CHAR_FEET), opened by the person button next to the vote.
-    const picker = el('div', '', vote);
-    const prev = this.ui.packButton('previous', 1, pt.a11y.previous, this.h.prev, picker);
-    this.ui.at(prev, 34, PICK_CHAR_FEET - 40);
-    const next = this.ui.packButton('next', 1, pt.a11y.next, this.h.next, picker);
-    Object.assign(next.style, { position: 'absolute', right: '34px', top: `${PICK_CHAR_FEET - 40 + this.ui.lay.topExtra}px` });
-    const pickName = el('div', 'status', picker);
-    this.ui.at(pickName, 'center', PICK_CHAR_FEET + 4);
-    const ok = this.ui.textButton(pt.ok, () => this.setPicking(false), picker, { scale: 1 });
-    this.ui.at(ok, 'center', PICK_CHAR_FEET + 28);
+    // With the vote, the top shows your character for the next race (the game draws it at
+    // RESULTS_CHAR_FEET, in the winner's place) between 2× ◀ ▶, with its name under it.
+    vote.appendChild(this.ui.at(this.label(pt.yourCharacter, 1), 'center', WINNER_NAME_Y + 2));
+    const prev = this.ui.packButton('previous', 2, pt.a11y.previous, this.h.prev, vote);
+    this.ui.at(prev, 16, RESULTS_CHAR_FEET - 48);
+    const next = this.ui.packButton('next', 2, pt.a11y.next, this.h.next, vote);
+    Object.assign(next.style, { position: 'absolute', right: '16px', top: `${RESULTS_CHAR_FEET - 48 + this.ui.lay.topExtra}px` });
+    const myName = el('div', 'status', vote);
+    this.ui.at(myName, 'center', WINNER_SCORE_Y);
 
-    this.resultsParts = { rows, winner, chart, others, vote, status, chat, buttons, picker, pickName, mic: chatIn.mic };
+    this.resultsParts = { rows, winner, chart, others, vote, status, chat, buttons, myName, mic: chatIn.mic, awards };
     this.setReveal(reveal);
     this.updateResults(d);
   }
 
-  /** Shows the chart rows from the last place up, then the winner, then the vote. */
+  /** Shows the chart rows from the last place up, then the winner, then the vote (your character replaces the winner at the top). */
   setReveal(r: RevealState): void {
     const p = this.resultsParts;
     if (!p) return;
@@ -601,32 +702,11 @@ export class MpUi {
       row.el.style.visibility = shown ? 'visible' : 'hidden';
       if (row.bar) row.bar.style.width = `${shown ? row.w : 0}px`;
     });
-    p.winner.hidden = !r.winner;
+    p.winner.hidden = !r.winner || r.vote;
+    if (p.awards) p.awards.hidden = !r.winner;
     p.vote.hidden = !r.vote;
-    this.shown = r;
-    this.applyPicking();
+    p.others.hidden = !r.vote;
     if (!r.vote) this.chatField?.input.blur();
-  }
-
-  /** Results: true while the character picker is open (the game then draws your character). */
-  get picking(): boolean {
-    return this.pickOpen && !!this.resultsParts && this.shown.vote;
-  }
-
-  setPicking(on: boolean): void {
-    if (this.pickOpen === on) return;
-    this.pickOpen = on;
-    this.applyPicking();
-    if (this.lastResults) this.updateResults(this.lastResults);
-  }
-
-  private applyPicking(): void {
-    const p = this.resultsParts;
-    if (!p) return;
-    const picking = this.picking;
-    p.chart.hidden = picking;
-    p.others.hidden = picking || !this.shown.vote;
-    p.picker.hidden = !picking;
   }
 
   /** Refreshes the vote checks, the other players, the status, the chat and the vote button. */
@@ -662,10 +742,7 @@ export class MpUi {
     });
     again.setAttribute('aria-pressed', String(d.voted));
     if (d.voted) again.prepend(sized(iconCanvas('tick'), 1));
-    const pick = this.ui.button(iconCanvas('person'), 2, pt.a11y.changeCharacter, () => this.setPicking(!this.pickOpen), p.buttons);
-    pick.style.marginLeft = 'auto';
-    pick.setAttribute('aria-pressed', String(this.pickOpen));
-    p.pickName.replaceChildren(this.label(d.characterName, 2, { gold: true, maxChars: 12 }));
+    p.myName.replaceChildren(this.label(d.characterName, 1, { gold: true }));
   }
 
   /** Only the status line (the play-again countdown ticks every second). */
@@ -685,7 +762,6 @@ export class MpUi {
   hideResults(): void {
     this.results.hidden = true;
     this.resultsParts = null;
-    this.pickOpen = false;
     this.chatField?.input.blur();
   }
 
@@ -695,6 +771,7 @@ export class MpUi {
     this.hideResults();
     this.showSpectate(null, false);
     this.showMicButton(null);
+    this.showPool(null);
     this.showCountdown(null);
     this.toastEl.hidden = true;
   }

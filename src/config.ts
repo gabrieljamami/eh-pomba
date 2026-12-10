@@ -84,6 +84,12 @@ export const SHAKE_AMP = 6;
 export const SHAKE_MS = 250;
 export const MILESTONES = [10, 25, 50, 100];
 
+// Vaquinha (multiplayer shared-lives mode, GDD §11.8). Not part of the solo course or physics.
+/** A player who used a life comes back this long after dying (3 s). */
+export const RESPAWN_TICKS = 3 * TICK_HZ;
+/** Then can't die for this long (2 s, blinking). */
+export const INVULN_TICKS = 2 * TICK_HZ;
+
 export function isMilestone(score: number): boolean {
   return MILESTONES.includes(score) || (score > 100 && score % 100 === 0);
 }

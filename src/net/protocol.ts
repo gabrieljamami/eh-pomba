@@ -28,6 +28,17 @@ export const RTC_MAX = 16_000;
 
 export type Phase = 'lobby' | 'racing' | 'results';
 
+/**
+ * Room mode, chosen when the room is created. 'normal': one life each, last to die wins.
+ * 'vaquinha': a shared pool of lives (one per racer); a death takes one and the player comes
+ * back where they died; with the pool empty a death eliminates; most points wins.
+ */
+export type Mode = 'normal' | 'vaquinha';
+export const MODES: readonly Mode[] = ['normal', 'vaquinha'];
+export function isMode(m: unknown): m is Mode {
+  return m === 'normal' || m === 'vaquinha';
+}
+
 export interface PlayerInfo {
   id: string;
   name: string;
@@ -35,7 +46,7 @@ export interface PlayerInfo {
   /** In the lobby: ready. On the results screen: voted to play again. */
   ready: boolean;
   host: boolean;
-  /** During a race: still flying. */
+  /** During a race: still in it (Vaquinha: not eliminated; a player waiting to respawn counts). */
   alive: boolean;
   /** In the current race (false: joined mid-race or sat it out; plays the next round). */
   racing: boolean;
@@ -50,7 +61,10 @@ export type RtcSignal =
 
 export interface RoomInfo {
   code: string;
+  mode: Mode;
   phase: Phase;
+  /** Vaquinha, during a race: lives left in the shared pool (else null). */
+  pool: number | null;
   players: PlayerInfo[];
   /** On the results screen: server time when the play-again wait ends (first vote + AGAIN_WAIT_MS). */
   againAt: number | null;
@@ -65,7 +79,10 @@ export interface ChatMsg {
 
 export interface RemoteState {
   id: string;
+  /** The player's own course tick. */
   tick: number;
+  /** Vaquinha: how many ticks the player's course is behind the race clock (respawn waits). 0 or absent in Normal. */
+  lag?: number;
   y: number;
   vy: number;
   alive: boolean;
@@ -76,6 +93,9 @@ export interface RaceStart {
   seed: number;
   startAt: number;
   racers: PlayerInfo[];
+  mode: Mode;
+  /** Vaquinha: lives in the pool at the start (one per racer). */
+  pool: number;
 }
 
 export interface RankEntry {
@@ -85,6 +105,8 @@ export interface RankEntry {
   place: number;
   score: number;
   characterId: string;
+  /** Vaquinha: lives this player took from the pool. */
+  lives?: number;
 }
 
 export type ErrorCode = 'NOT_FOUND' | 'FULL' | 'IN_PROGRESS' | 'KICKED' | 'BAD_NAME' | 'BAD_MESSAGE';
@@ -96,8 +118,9 @@ export type ClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'kick'; id: string }
   | { t: 'start' }
-  | { t: 'state'; tick: number; y: number; vy: number; alive: boolean; score: number }
-  | { t: 'died'; tick: number; score: number }
+  | { t: 'state'; tick: number; y: number; vy: number; alive: boolean; score: number; lag?: number }
+  /** `n`: this player's death count in the race (Vaquinha: a repeat of the same death is ignored). */
+  | { t: 'died'; tick: number; score: number; n?: number }
   | { t: 'ping'; t0: number }
   | { t: 'mic'; on: boolean }
   | { t: 'rtc'; to: string; data: RtcSignal };
@@ -111,7 +134,9 @@ export type ServerMsg =
   | { t: 'results'; ranking: RankEntry[] }
   | { t: 'error'; code: ErrorCode }
   | { t: 'pong'; t0: number; now: number }
-  | { t: 'rtc'; from: string; data: RtcSignal };
+  | { t: 'rtc'; from: string; data: RtcSignal }
+  /** Vaquinha: a racer died. `respawn`: took a life from the pool (`used` so far); else eliminated. */
+  | { t: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean };
 
 /** WebSocket close code the server uses after an error message (4000–4999 are app codes). */
 export const CLOSE_ERROR = 4000;
@@ -141,9 +166,9 @@ export function parseClientMsg(raw: unknown): ClientMsg | null {
     case 'start':
       return m;
     case 'state':
-      return num(m.tick) && num(m.y) && num(m.vy) && typeof m.alive === 'boolean' && num(m.score) ? m : null;
+      return num(m.tick) && num(m.y) && num(m.vy) && typeof m.alive === 'boolean' && num(m.score) && (m.lag === undefined || num(m.lag)) ? m : null;
     case 'died':
-      return num(m.tick) && num(m.score) ? m : null;
+      return num(m.tick) && num(m.score) && (m.n === undefined || num(m.n)) ? m : null;
     case 'ping':
       return num(m.t0) ? m : null;
     case 'mic':

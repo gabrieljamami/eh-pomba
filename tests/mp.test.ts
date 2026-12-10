@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TICK_MS } from '../src/config';
+import { INVULN_TICKS, RESPAWN_TICKS, TICK_MS } from '../src/config';
 import { MpRace, REMOTE_DELAY_TICKS, WATCH_SWITCH_MS } from '../src/mp/race';
 import { ServerClock } from '../src/net/clock';
 import { createWorld, spectateStep, step } from '../src/sim/world';
@@ -115,5 +115,81 @@ describe('race', () => {
     const race = new MpRace(42, 0, racers, 'p1');
     race.setRoom([...racers, { id: 'p4', name: 'DUDA', characterId: 'bia', ready: false, host: false, alive: false, racing: false, mic: false }]);
     expect(race.names().map((n) => `${n.name}:${n.state}`)).toEqual(['ANA:alive', 'BETO:alive', 'DUDA:waiting']);
+  });
+});
+
+describe('vaquinha race', () => {
+  const racers = [
+    { id: 'p1', name: 'ANA', characterId: 'bia', ready: true, host: true, alive: true, racing: true, mic: false },
+    { id: 'p2', name: 'BETO', characterId: 'biel', ready: true, host: false, alive: true, racing: true, mic: false },
+  ];
+  const at = (tick: number) => 1000 + tick * TICK_MS;
+
+  it('waits where it died, respawns RESPAWN_TICKS later at the same course tick, then runs lagged', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 2);
+    race.advance(at(150), () => false, () => {});
+    expect(race.alive).toBe(false);
+    expect(race.respawning).toBe(true);
+    expect(race.deaths).toBe(1);
+    const d = race.myDeathTick!;
+    expect(race.world.tick).toBe(d); // the course waits
+    expect(race.onLife('p1', 1, 1, true, at(d + 10))).toBe(true);
+    race.advance(at(d + 100), () => false, () => {});
+    expect(race.world.tick).toBe(d);
+    expect(race.respawnAt).toBeCloseTo(at(d + RESPAWN_TICKS));
+    let back = false;
+    race.advance(at(d + RESPAWN_TICKS) + 1, () => false, () => {}, () => (back = true));
+    expect(back).toBe(true);
+    expect(race.alive).toBe(true);
+    expect(race.world.tick).toBe(d); // same point of the course
+    expect(race.lag).toBe(RESPAWN_TICKS);
+    expect(race.world.invulnUntil).toBe(d + INVULN_TICKS);
+    race.advance(at(d + RESPAWN_TICKS + 30) + 1, () => false, () => {});
+    expect(race.world.tick).toBe(d + 30);
+    expect(race.currentLag(at(d + RESPAWN_TICKS + 30))).toBe(RESPAWN_TICKS);
+  });
+
+  it('respawns at once when the life is granted after the wait', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 2);
+    race.advance(at(150), () => false, () => {});
+    const d = race.myDeathTick!;
+    race.onLife('p1', 1, 1, true, at(d + RESPAWN_TICKS + 60));
+    expect(race.respawnAt).toBe(at(d + RESPAWN_TICKS + 60));
+  });
+
+  it('is out when the pool is empty, and then watches', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 0);
+    race.advance(at(200), () => false, () => {});
+    race.onLife('p1', 0, 0, false, at(200));
+    expect(race.out).toBe(true);
+    expect(race.respawning).toBe(false);
+    expect(race.names()[0].state).toBe('dead');
+  });
+
+  it('places a lagged player behind you on the course, and the course is the same for everyone', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 2);
+    const solo = createWorld({ seed: 42, assist: false, easyStart: false });
+    for (let t = 0; t < 500; t++) spectateStep(solo);
+    expect(race.scrollAt(500)).toBe(solo.scroll);
+    const beto = race.remotes.get('p2')!;
+    race.addStates([{ id: 'p2', tick: 320, lag: 180, y: 150, vy: 0, alive: true, score: 3 }]);
+    expect(race.remoteLag(beto)).toBe(180);
+    // You at course tick 500 (clock 500): BETO is at course tick 320, well to your left.
+    const dx = race.remoteOffset(beto, at(500), 500);
+    expect(dx).toBeCloseTo(race.scrollAt(320) - race.scrollAt(500));
+    expect(dx).toBeLessThan(-100);
+    // In Normal everyone is at the same course tick: no offset.
+    const normal = new MpRace(42, 1000, racers, 'p1');
+    expect(normal.remoteOffset(normal.remotes.get('p2')!, at(500), 500)).toBe(0);
+  });
+
+  it('shows a respawning player in orange and brings them back', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 2);
+    race.addStates([{ id: 'p2', tick: 100, lag: 0, y: 150, vy: 0, alive: false, score: 1 }]);
+    expect(race.names()[1].state).toBe('respawn');
+    race.addStates([{ id: 'p2', tick: 101, lag: 180, y: 150, vy: 0, alive: true, score: 1 }]);
+    expect(race.names()[1].state).toBe('alive');
+    race.onLife('p2', 0, 2, false, at(400));
+    expect(race.names()[1].state).toBe('dead');
   });
 });

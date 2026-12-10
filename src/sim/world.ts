@@ -47,6 +47,8 @@ export interface WorldState {
   death: DeathCause;
   hops: number;
   lastHopTick: number;
+  /** Vaquinha: obstacles can't kill before this tick (after a respawn). 0 = never invulnerable. */
+  invulnUntil: number;
   // course
   scroll: number; // world x at the screen's left edge
   prevScroll: number;
@@ -77,6 +79,7 @@ export function createWorld(cfg: RunConfig): WorldState {
     death: 'none',
     hops: 0,
     lastHopTick: -1,
+    invulnUntil: 0,
     scroll: 0,
     prevScroll: 0,
     speed: difficulty(0, cfg.assist).speed / TICK_HZ,
@@ -183,11 +186,53 @@ export function step(s: WorldState, hop: boolean): void {
     s.hops++;
     s.lastHopTick = s.tick;
   }
+  if (s.tick < s.invulnUntil) {
+    // Invulnerable (Vaquinha respawn): obstacles pass through; the ground holds you up.
+    const floor = GROUND_Y - HITBOX_H / 2 - 1;
+    if (s.y > floor) {
+      s.y = floor;
+      s.vy = 0;
+    }
+    return;
+  }
   const hit = collides(s, s.y);
   if (hit !== 'none') {
     s.alive = false;
     s.death = hit;
   }
+}
+
+/** Where a respawn is safe at the state's tick: the middle of the gap the player is in or next reaches. */
+export function safeY(s: WorldState): number {
+  let best: PairState | null = null;
+  for (const p of s.pairs) {
+    if (!p.active || p.x - s.scroll + PILLAR_WIDTH < PLAYER_X - HITBOX_W / 2) continue;
+    if (!best || p.x < best.x) best = p;
+  }
+  const lo = CEILING_Y + HITBOX_H / 2;
+  const hi = GROUND_Y - HITBOX_H / 2 - 2;
+  if (!best) return Math.min(hi, Math.max(lo, PLAYER_START_Y));
+  const dy = slideOffset(best, s.tick);
+  const centre = (best.gapTop + best.gapBottom) / 2 + dy;
+  // The centre clears the pillars (the gap is wider than the hitbox); nudge away from a saw.
+  for (const off of [0, 8, -8, 16, -16, 24, -24]) {
+    const y = Math.min(hi, Math.max(lo, centre + off));
+    if (collides(s, y) === 'none') return y;
+  }
+  return Math.min(hi, Math.max(lo, centre));
+}
+
+/**
+ * Vaquinha: brings a dead player back at the same point of the course (the same tick: the
+ * course waited for them), in a safe spot, at rest, invulnerable for `invulnTicks`.
+ */
+export function respawn(s: WorldState, invulnTicks: number): void {
+  s.alive = true;
+  s.death = 'none';
+  s.y = safeY(s);
+  s.prevY = s.y;
+  s.vy = 0;
+  s.invulnUntil = s.tick + invulnTicks;
 }
 
 /**

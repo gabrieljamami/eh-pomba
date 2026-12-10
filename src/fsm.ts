@@ -27,10 +27,10 @@ import { Ui, type SettingKey } from './ui/ui';
 import { MpRace, REMOTE_DELAY_TICKS } from './mp/race';
 import { MpSession, type SessionEvent } from './mp/session';
 import type { CloseReason } from './net/client';
-import { COUNTDOWN_MS, type PlayerInfo, type RankEntry } from './net/protocol';
+import { COUNTDOWN_MS, type Mode, type PlayerInfo, type RankEntry } from './net/protocol';
 import { cleanCode, cleanName, isCode } from './net/text';
 import { pt } from './strings';
-import { LOBBY_CHAR_FEET, MpUi, PICK_CHAR_FEET, RESULTS_CHAR_FEET, type LobbyData, type ResultsData, type RevealState } from './ui/mp';
+import { LOBBY_CHAR_FEET, MpUi, RESULTS_CHAR_FEET, type LobbyData, type ResultsData, type RevealState } from './ui/mp';
 
 export type State =
   | 'title' | 'settings' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover'
@@ -191,6 +191,11 @@ export class Game {
       watchPrev: () => this.watch(-1),
       watchNext: () => this.watch(1),
       toggleMic: () => this.toggleMic(),
+      setMode: (mode) => {
+        this.save.data.mpMode = mode;
+        this.save.write();
+        this.mpUi.setMenuMode(mode);
+      },
     });
     stage.onResize((l) => this.onLayout(l));
     this.applyAudioSettings();
@@ -501,7 +506,7 @@ export class Game {
   }
 
   private showMpMenuUi(): void {
-    this.mpUi.showMenu({ name: this.save.data.playerName, code: this.menuCode, busy: this.menuBusy, error: this.menuError });
+    this.mpUi.showMenu({ name: this.save.data.playerName, code: this.menuCode, busy: this.menuBusy, error: this.menuError, mode: this.save.data.mpMode });
   }
 
   private setMenuStatus(busy: boolean, error: string | null): void {
@@ -526,7 +531,7 @@ export class Game {
     const name = this.takeName(rawName);
     if (!name || this.menuBusy) return;
     this.setMenuStatus(true, null);
-    MpSession.create(name, this.character.id).then(
+    MpSession.create(name, this.character.id, this.save.data.mpMode).then(
       (s) => this.attach(s),
       () => this.setMenuStatus(false, pt.errors.CREATE),
     );
@@ -560,10 +565,17 @@ export class Game {
     const s = this.session;
     if (!s || this.micBusy) return;
     this.micBusy = true;
-    s.setMic(!s.micOn).then((r) => {
+    const on = !s.micOn;
+    // iOS refuses capture in the "playback" audio session: switch to "play-and-record" first,
+    // in the tap, before asking for the mic (afterMic sets it back if that fails).
+    if (on) this.sound.setVoiceActive(true);
+    s.setMic(on).then((r) => {
       this.micBusy = false;
       if (this.session !== s) return;
-      if (r === 'denied' || r === 'unsupported') this.mpUi.toast(r === 'denied' ? pt.micDenied : pt.micUnavailable, MIC_TOAST_Y, 3500);
+      if (r === 'denied' || r === 'unsupported') {
+        const msg = r === 'denied' ? pt.micDenied : pt.micUnavailable;
+        this.mpUi.toast(this.debug ? `${msg} (${s.micError})` : msg, MIC_TOAST_Y, this.debug ? 8000 : 3500);
+      }
       this.afterMic();
     });
   }
@@ -606,7 +618,10 @@ export class Game {
         else if (this.state === 'podium') this.mpUi.updateResultsChat(s.chat, s.myId);
         break;
       case 'start':
-        this.toMpCountdown(e.seed, e.startAtLocal, e.racers);
+        this.toMpCountdown(e.seed, e.startAtLocal, e.racers, e.mode, e.pool);
+        break;
+      case 'life':
+        this.onLife(e.id, e.name, e.pool, e.used, e.respawn);
         break;
       case 'states':
         this.race?.addStates(e.list);
@@ -643,6 +658,7 @@ export class Game {
       characterName: (id) => chars.find((c) => c.id === id)?.name ?? id.toUpperCase(),
       myCharacter: this.character.id,
       micOn: s.micOn,
+      mode: s.mode,
     };
   }
 
@@ -674,9 +690,9 @@ export class Game {
     }
   }
 
-  private toMpCountdown(seed: number, startAtLocal: number, racers: PlayerInfo[]): void {
+  private toMpCountdown(seed: number, startAtLocal: number, racers: PlayerInfo[], mode: Mode, pool: number): void {
     const s = this.session!;
-    this.race = new MpRace(seed, startAtLocal, racers, s.myId);
+    this.race = new MpRace(seed, startAtLocal, racers, s.myId, mode, pool);
     this.world = this.race.world;
     this.remoteViews.clear();
     for (const r of racers) {
@@ -739,14 +755,18 @@ export class Game {
       now,
       (t, world) => (this.autopilot ? this.autopilot(world) : this.input.consumeUpTo(t)),
       (hop) => this.raceTick(hop),
+      () => this.respawnFx(),
     );
-    if (w.alive && w.tick - this.lastSentTick >= STATE_EVERY_TICKS) {
-      this.lastSentTick = w.tick;
-      s?.sendState(w.tick, w.y, w.vy, true, w.score);
+    // State every STATE_EVERY_TICKS of the race clock: while flying, and in Vaquinha while
+    // waiting to respawn too (the lag grows; the server must keep hearing from you).
+    const clockTick = Math.floor(race.clock(now));
+    if ((w.alive || race.respawning) && clockTick - this.lastSentTick >= STATE_EVERY_TICKS) {
+      this.lastSentTick = clockTick;
+      s?.sendState(w.tick, w.y, w.vy, w.alive, w.alive ? w.score : race.myScore, race.currentLag(now));
     }
     if (wasAlive && !w.alive) {
-      s?.sendState(w.tick, w.y, w.vy, false, race.myScore);
-      s?.sendDied(race.myDeathTick ?? w.tick, race.myScore);
+      s?.sendState(w.tick, w.y, w.vy, false, race.myScore, race.currentLag(now));
+      s?.sendDied(race.myDeathTick ?? w.tick, race.myScore, race.vaquinha ? race.deaths : undefined);
       this.crashFx();
       this.deadMs = 0;
     }
@@ -754,6 +774,9 @@ export class Game {
     if (this.goMs < GO_MS) {
       this.goMs += dt;
       if (this.goMs >= GO_MS) this.mpUi.showCountdown(null);
+    } else if (race.respawnAt !== null) {
+      // Vaquinha: 3, 2, 1 until you're back.
+      this.mpUi.showCountdown(String(Math.max(1, Math.ceil((race.respawnAt - now) / 1000))));
     }
     // Dead (after the fall) or not racing: watch a living player; a tap switches to the next.
     const watching = this.watching;
@@ -773,10 +796,44 @@ export class Game {
     }
   }
 
-  /** Racing and watching others: after your death fall, or all race long when not racing. */
+  /** Racing and watching others: after your death fall (Vaquinha: once out), or all race long when not racing. */
   private get watching(): boolean {
     const race = this.race;
-    return this.state === 'mpRacing' && !!race && !race.world.alive && (race.spectator || this.deadMs >= CRASH_MS);
+    return this.state === 'mpRacing' && !!race && !race.world.alive && !race.respawning && (race.spectator || this.deadMs >= CRASH_MS);
+  }
+
+  /** Vaquinha: back on the course where you died, blinking. */
+  private respawnFx(): void {
+    const w = this.world;
+    this.mpUi.showCountdown(null);
+    this.player.setMode('fly');
+    this.particles.puff(PLAYER_X, w.y + FEET_DY - 2);
+    this.sound.play('appear');
+    this.sound.duck(1, 0.5);
+    this.deadMs = 0;
+  }
+
+  /** Vaquinha: the server's answer to a death (anyone's): the pool, a message, maybe a respawn. */
+  private onLife(id: string, name: string, pool: number, used: number, granted: boolean): void {
+    const race = this.race;
+    if (!race || !race.vaquinha) return;
+    const before = race.pool;
+    const mine = race.onLife(id, pool, used, granted, performance.now());
+    // Under the names bar and the pool counter (with its warning line).
+    const y = this.hudTop() + NamesBar.height(race.names().length) + 46;
+    if (granted) {
+      this.mpUi.toast(pt.vaquinha.used(mine ? pt.you : name), y, 2500);
+      this.mpUi.bumpPool();
+      if (pool < before && pool <= 1) this.sound.play('ui_tap');
+    } else {
+      this.mpUi.toast(mine ? pt.vaquinha.youreOut : pt.vaquinha.out(name), y, 2500);
+    }
+  }
+
+  /** The top of the race HUD (names bar), lp from the play top. */
+  private hudTop(): number {
+    const l = this.stage.layout;
+    return -l.topExtra + Math.max(4, Math.ceil(this.ui.safeTopLp()) + 2);
   }
 
   private watch(dir: 1 | -1): void {
@@ -827,7 +884,7 @@ export class Game {
     this.pendingResults = null;
     this.race = null;
     this.remoteViews.clear();
-    this.player.hidden = true; // shown while the character picker is open
+    this.player.hidden = true; // shown at the top once the vote shows
     this.player.setCharacter(this.art);
     this.player.setMode('idle');
     this.particles.clear();
@@ -886,7 +943,7 @@ export class Game {
     }
     if (r.vote) this.mpUi.setResultsStatus(this.voteStatus(now));
     for (const v of this.winnerViews) v.update(dt, false);
-    this.player.hidden = !this.mpUi.picking;
+    this.player.hidden = !r.vote; // your character, in the winner's place once the vote shows
   }
 
   /** The vote line: the countdown once 2+ voted, else what you're waiting for. */
@@ -906,6 +963,8 @@ export class Game {
       myId: s?.myId ?? '', ranking: this.ranking, players: s?.room?.players ?? [], chat: s?.chat ?? [],
       voted: s?.me?.ready ?? false, status: this.voteStatus(now), characterName: this.character.name,
       micOn: s?.micOn ?? false,
+      // The results' own mode (the ranking carries lives in Vaquinha).
+      mode: this.ranking.some((r) => r.lives !== undefined) ? 'vaquinha' : 'normal',
     };
   }
 
@@ -923,6 +982,9 @@ export class Game {
     const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
     const t = race.clock(now) - REMOTE_DELAY_TICKS;
     const watching = !countdown && this.watching;
+    // The own course tick as drawn (Vaquinha: others may be ahead or behind on the course).
+    const w = race.world;
+    const myTick = w.tick - 1 + race.alpha(now);
     for (const r of race.remotes.values()) {
       const rv = this.remoteViews.get(r.id);
       if (!rv) continue;
@@ -934,12 +996,21 @@ export class Game {
       }
       // The death plays when the drawn (delayed) player reaches its last snapshot.
       const last = r.snaps[r.snaps.length - 1];
-      if (!r.alive && !r.deathShown && (!last || last.alive || t >= last.tick)) {
+      const lastAt = last ? last.tick + (last.lag ?? 0) : 0;
+      if (!r.alive && !r.deathShown && (!last || last.alive || t >= lastAt)) {
         r.deathShown = true;
         rv.view.die(y, true);
       }
+      // Vaquinha: back from a respawn.
+      if (r.alive && r.deathShown) {
+        r.deathShown = false;
+        r.diedAt = null;
+        rv.view.setMode('fly');
+      }
       if (!watching) {
-        rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0, { layer: L.player - 0.5, alpha: SHADOW_ALPHA, tint: 0x000000 });
+        const x = Math.round(PLAYER_X + race.remoteOffset(r, now, myTick));
+        if (x < -40 || x > this.stage.layout.viewW + 40) continue;
+        rv.view.draw(cp, x, y, pos?.vy ?? 0, { layer: L.player - 0.5, alpha: SHADOW_ALPHA, tint: 0x000000 });
       } else if (r.id === race.watchId) {
         rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0);
         if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12);
@@ -1156,15 +1227,17 @@ export class Game {
     } else if (this.state === 'mpMenu') {
       // No character on this screen.
     } else if (this.state === 'podium') {
-      // The winner(s), side by side, from the winner reveal on.
-      if (this.reveal.winner) {
+      // The winner(s), side by side, while they celebrate; then your character in their place
+      // (with ◀ ▶ around it) for the next race.
+      if (this.reveal.vote) {
+        this.player.draw(cp, Math.round(v.viewW / 2), RESULTS_CHAR_FEET - FEET_DY, 0);
+      } else if (this.reveal.winner) {
         const k = this.winnerViews.length;
         this.winnerViews.forEach((pv, i) => {
           const x = Math.round(v.viewW / 2 + (i - (k - 1) / 2) * 56);
           pv.draw(cp, x, RESULTS_CHAR_FEET - FEET_DY, 0, { still: this.reducedMotion });
         });
       }
-      this.player.draw(cp, Math.round(v.viewW / 2), PICK_CHAR_FEET - FEET_DY, 0);
     } else if (this.state === 'lobby') {
       this.player.draw(cp, Math.round(v.viewW / 2), LOBBY_CHAR_FEET - FEET_DY, 0);
     } else if (this.state === 'mpCountdown') {
@@ -1177,7 +1250,11 @@ export class Game {
     } else if (this.state === 'mpRacing') {
       this.drawRemotes(d, cp, now, false);
       const y = w.alive ? w.prevY + (w.y - w.prevY) * alpha : w.y;
-      this.player.draw(cp, PLAYER_X, y, w.vy);
+      // Vaquinha: blinks while invulnerable after a respawn.
+      // (Reduced motion: steadily faded instead.)
+      const invuln = w.alive && w.tick < w.invulnUntil;
+      const fade = !invuln ? 1 : this.reducedMotion ? 0.5 : Math.floor(now / 100) % 2 === 0 ? 0.3 : 1;
+      this.player.draw(cp, PLAYER_X, y, w.vy, fade < 1 ? { alpha: fade } : {});
       if (w.alive) this.drawMarker(d, y);
     } else if (this.state === 'ready') {
       const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
@@ -1202,9 +1279,11 @@ export class Game {
       const race = this.race;
       const names = race.names();
       this.names.draw(d, v, names, this.ui.safeTopLp());
-      // The mic button, at the left under the names (the score is centred there).
-      const top = -v.topExtra + Math.max(4, Math.ceil(this.ui.safeTopLp()) + 2);
-      this.mpUi.showMicButton(this.session?.micOn ?? false, top + NamesBar.height(names.length) + 2);
+      // The mic button at the left under the names (the score is centred there); in Vaquinha
+      // the shared pool of lives at the right.
+      const hudY = this.hudTop() + NamesBar.height(names.length) + 2;
+      this.mpUi.showMicButton(this.session?.micOn ?? false, hudY);
+      this.mpUi.showPool(race.vaquinha ? race.pool : null, hudY);
       const watched = this.watching ? race.watched : null;
       const score = watched ? race.remoteScoreAt(watched, race.clock(now) - REMOTE_DELAY_TICKS) : race.score;
       this.hud.draw(d, v, score, this.ui.safeTopLp(), this.reducedMotion, NamesBar.height(names.length) + 2);

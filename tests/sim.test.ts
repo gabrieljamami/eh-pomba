@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG_VERSION, FLAP_IMPULSE, GAP_MIN, GAP_START, GRAVITY, GROUND_Y, PLAYER_START_Y, PILLAR_MIN_LEN, SAW_INTRUSION } from '../src/config';
+import { CONFIG_VERSION, INVULN_TICKS, FLAP_IMPULSE, GAP_MIN, GAP_START, GRAVITY, GROUND_Y, PLAYER_START_Y, PILLAR_MIN_LEN, SAW_INTRUSION } from '../src/config';
 import { courseFrom, difficulty, triangle } from '../src/sim/course';
 import { hash32, mulberry32 } from '../src/sim/rng';
 import { replay } from '../src/sim/replay';
-import { createWorld, step } from '../src/sim/world';
+import { collides, createWorld, respawn, step } from '../src/sim/world';
 import { botRun } from '../src/sim/bot';
 
 describe('rng', () => {
@@ -102,5 +102,55 @@ describe('world', () => {
       expect(s.score).toBeGreaterThanOrEqual(run.score);
       expect(s.hops).toBe(run.presses.length);
     }
+  });
+});
+
+describe('vaquinha respawn', () => {
+  /** Flies into the first pillar (no input after a few hops) and returns the dead world. */
+  function crashed(seed: number) {
+    const s = createWorld({ seed, assist: false, easyStart: false });
+    for (let t = 0; s.alive && t < 2000; t++) step(s, t % 26 === 0 && t < 60);
+    expect(s.alive).toBe(false);
+    return s;
+  }
+
+  it('comes back at the same tick, in a safe spot, at rest', () => {
+    for (const seed of [1, 9, 123, 4242, 99999]) {
+      const s = crashed(seed);
+      const tick = s.tick;
+      const scroll = s.scroll;
+      respawn(s, INVULN_TICKS);
+      expect(s.alive).toBe(true);
+      expect(s.tick).toBe(tick);
+      expect(s.scroll).toBe(scroll);
+      expect(s.vy).toBe(0);
+      expect(collides(s, s.y)).toBe('none');
+    }
+  });
+
+  it('is invulnerable for INVULN_TICKS, then obstacles kill again', () => {
+    const s = crashed(7);
+    respawn(s, INVULN_TICKS);
+    const until = s.invulnUntil;
+    for (let t = 0; t < INVULN_TICKS - 1; t++) step(s, false);
+    expect(s.alive).toBe(true); // no input for ~2 s: rests on the ground, never dies
+    for (let t = 0; s.alive && t < 600; t++) step(s, false);
+    expect(s.alive).toBe(false);
+    expect(s.tick).toBeGreaterThanOrEqual(until);
+  });
+
+  it('keeps the points scored before the death', () => {
+    const s = createWorld({ seed: 5, assist: false, easyStart: false });
+    let t = 0;
+    // A bot-ish flight that passes a few pairs, then crashes.
+    while (s.alive && t < 3000) {
+      const next = s.pairs.filter((p) => p.active && p.x - s.scroll + 32 > 40).sort((a, b) => a.x - b.x)[0];
+      const target = next ? (next.gapTop + next.gapBottom) / 2 + 10 : 168;
+      step(s, s.score < 3 && s.y > target && s.vy > 0);
+      t++;
+    }
+    const score = s.score;
+    respawn(s, INVULN_TICKS);
+    expect(s.score).toBe(score);
   });
 });

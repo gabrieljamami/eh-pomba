@@ -1,7 +1,7 @@
 /**
  * EH POMBA! room server: a Cloudflare Worker with one Durable Object per room (GDD §11.8).
  *
- *   POST /rooms           → { code }  creates a room with a fresh 5-character code
+ *   POST /rooms[?mode=M]  → { code }  creates a room with a fresh 5-character code (mode: normal | vaquinha)
  *   GET  /rooms/:code     → WebSocket to that room (first message: hello)
  *   GET  /health          → ok
  *
@@ -9,7 +9,7 @@
  * Room state is in memory: a room lasts as long as its sockets.
  */
 import { CODE_ALPHABET, CODE_LEN, isCode } from '../../src/net/text';
-import { CLOSE_ERROR, parseClientMsg, STATE_INTERVAL_MS, type ServerMsg } from '../../src/net/protocol';
+import { CLOSE_ERROR, isMode, parseClientMsg, STATE_INTERVAL_MS, type Mode, type ServerMsg } from '../../src/net/protocol';
 import { RoomCore, type Conn } from './roomCore';
 
 export interface Env {
@@ -40,10 +40,12 @@ export default {
     if (url.pathname === '/health') return json({ ok: true });
 
     if (url.pathname === '/rooms' && req.method === 'POST') {
+      const m = url.searchParams.get('mode');
+      const mode: Mode = isMode(m) ? m : 'normal';
       for (let k = 0; k < 8; k++) {
         const code = randomCode();
         const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
-        const res = await stub.fetch(`https://room/${code}/create`, { method: 'POST' });
+        const res = await stub.fetch(`https://room/${code}/create?mode=${mode}`, { method: 'POST' });
         if (res.ok) return json({ code });
       }
       return json({ error: 'busy' }, 503);
@@ -67,11 +69,14 @@ export class Room {
   constructor(private state: DurableObjectState) {}
 
   async fetch(req: Request): Promise<Response> {
-    const [, code, action] = new URL(req.url).pathname.split('/');
+    const url = new URL(req.url);
+    const [, code, action] = url.pathname.split('/');
     if (action === 'create') {
       // Codes are random; a clash with a room that still has players is refused (the Worker retries).
       if (this.core && this.core.size > 0) return new Response('taken', { status: 409 });
-      await this.state.storage.put('created', Date.now());
+      const m = url.searchParams.get('mode');
+      await this.state.storage.put({ created: Date.now(), mode: isMode(m) ? m : 'normal' });
+      this.core = null; // an old, empty room with this code: start over with the new mode
       return new Response('ok');
     }
     if (action !== 'ws') return new Response('not found', { status: 404 });
@@ -102,7 +107,8 @@ export class Room {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    const core = (this.core ??= new RoomCore(code, () => Date.now(), Math.random));
+    const stored = await this.state.storage.get('mode');
+    const core = (this.core ??= new RoomCore(code, () => Date.now(), Math.random, isMode(stored) ? stored : 'normal'));
     let id: string | null = null;
     server.addEventListener('message', (e) => {
       const msg = parseClientMsg(e.data);

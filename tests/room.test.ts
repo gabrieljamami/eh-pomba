@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { RoomCore, rank, type Conn } from '../server/src/roomCore';
+import { RoomCore, rank, rankVaquinha, type Conn } from '../server/src/roomCore';
 import {
-  AGAIN_WAIT_MS, COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, type ServerMsg,
+  AGAIN_WAIT_MS, COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, type Mode, type ServerMsg,
 } from '../src/net/protocol';
 import { cleanChat, cleanCode, cleanName, filterTyping } from '../src/net/text';
 
@@ -19,9 +19,9 @@ class FakeConn implements Conn {
   }
 }
 
-function setup(n: number) {
+function setup(n: number, mode: Mode = 'normal') {
   let now = 1_000_000;
-  const room = new RoomCore('ABCDE', () => now, () => 0.5);
+  const room = new RoomCore('ABCDE', () => now, () => 0.5, mode);
   const conns: FakeConn[] = [];
   const ids: string[] = [];
   for (let k = 0; k < n; k++) {
@@ -296,6 +296,68 @@ describe('play again', () => {
     room.message(id, { t: 'ready', ready: true });
     expect(room.phase).toBe('racing');
     expect(c.last('start')!.racers.map((p) => p.id)).toContain(id);
+  });
+});
+
+describe('vaquinha', () => {
+  /** A Vaquinha race under way with n players. */
+  function race(n: number) {
+    const s = setup(n, 'vaquinha');
+    readyAll(s.room, s.ids);
+    s.room.message(s.ids[0], { t: 'start' });
+    s.advance(START_MARGIN_MS + COUNTDOWN_MS + 5000);
+    const die = (k: number, n: number, score = 0) => s.room.message(s.ids[k], { t: 'died', tick: 100 * n, score, n });
+    return { ...s, die };
+  }
+
+  it('starts with one life per racer, in the room info and the start message', () => {
+    const { room, conns } = race(3);
+    expect(conns[1].last('start')).toMatchObject({ mode: 'vaquinha', pool: 3 });
+    expect(conns[1].last('room')!.room).toMatchObject({ mode: 'vaquinha', pool: 3 });
+    expect(room.pool).toBe(3);
+  });
+
+  it('takes a life per death (anyone, any number of times), then eliminates', () => {
+    const { room, conns, ids, die } = race(2);
+    die(1, 1);
+    expect(conns[0].last('life')).toEqual({ t: 'life', id: ids[1], name: 'JOGADOR 1', pool: 1, used: 1, respawn: true });
+    die(1, 1); // the same death again: ignored
+    expect(room.pool).toBe(1);
+    die(1, 2);
+    expect(conns[0].last('life')).toMatchObject({ id: ids[1], pool: 0, used: 2, respawn: true });
+    expect(conns[0].last('room')!.room.players[1].alive).toBe(true); // still racing
+    die(1, 3, 4);
+    expect(conns[0].last('life')).toMatchObject({ id: ids[1], respawn: false });
+    expect(conns[0].last('room')!.room.players[1].alive).toBe(false);
+    expect(room.phase).toBe('racing');
+  });
+
+  it('ignores alive: false in states (waiting to respawn) and relays the lag', () => {
+    const { room, conns, ids } = race(2);
+    room.message(ids[1], { t: 'state', tick: 300, y: 100, vy: 0, alive: false, score: 2, lag: 180 });
+    expect(room.pool).toBe(2);
+    expect(conns[0].last('room')!.room.players[1].alive).toBe(true);
+    room.flush();
+    expect(conns[0].last('states')!.list[0]).toMatchObject({ id: ids[1], lag: 180 });
+  });
+
+  it('ends when everyone is eliminated and ranks by points, with lives used', () => {
+    const { room, conns, ids, die } = race(2);
+    die(0, 1, 3); // p0 uses a life
+    die(0, 2, 5); // and the other one
+    die(0, 3, 9); // out with 9 points
+    die(1, 1, 7); // out with 7, no lives used
+    expect(room.phase).toBe('results');
+    const ranking = conns[0].last('results')!.ranking;
+    expect(ranking.map((r) => [r.id, r.score, r.lives, r.place])).toEqual([[ids[0], 9, 2, 1], [ids[1], 7, 0, 2]]);
+  });
+
+  it('breaks ties on points by fewer lives used', () => {
+    const r = rankVaquinha([
+      { id: 'a', name: 'A', characterId: 'bia', score: 5, lives: 2, outAt: 2 },
+      { id: 'b', name: 'B', characterId: 'bia', score: 5, lives: 0, outAt: 1 },
+    ]);
+    expect(r.map((e) => [e.id, e.place])).toEqual([['b', 1], ['a', 1]]);
   });
 });
 

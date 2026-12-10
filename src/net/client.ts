@@ -4,7 +4,7 @@
  * points at `wrangler dev`, .env.production at the deployed Worker).
  */
 import { ServerClock } from './clock';
-import type { ClientMsg, ErrorCode, ServerMsg } from './protocol';
+import type { ClientMsg, ErrorCode, Mode, ServerMsg } from './protocol';
 
 export const MP_URL: string = (import.meta.env.VITE_MP_URL as string | undefined) ?? 'http://localhost:8787';
 
@@ -23,9 +23,9 @@ export function clientId(): string {
   }
 }
 
-/** Asks the server for a new room; resolves to its code. */
-export async function createRoom(base = MP_URL): Promise<string> {
-  const res = await fetch(`${base}/rooms`, { method: 'POST' });
+/** Asks the server for a new room in that mode; resolves to its code. */
+export async function createRoom(mode: Mode = 'normal', base = MP_URL): Promise<string> {
+  const res = await fetch(`${base}/rooms?mode=${mode}`, { method: 'POST' });
   if (!res.ok) throw new Error(`create room: ${res.status}`);
   const body = (await res.json()) as { code: string };
   return body.code;

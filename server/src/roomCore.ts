@@ -9,14 +9,18 @@
  * SILENCE_MS. Players can join mid-race: they watch and play the next round. When nobody is
  * alive: ranking by death tick (last to die wins) and the results phase, where players vote to
  * play again. The next race starts when everyone voted, or AGAIN_WAIT_MS after the first vote
- * with the voters only (at least MIN_PLAYERS_TO_START); the others watch it. Voice chat: each
+ * with the voters only (at least MIN_PLAYERS_TO_START); the others watch it.
+ * Vaquinha mode (set when the room is created): the race starts with a shared pool of one life
+ * per racer. A death takes a life (the client respawns where it died after RESPAWN_TICKS); with
+ * the pool empty a death eliminates. The race ends when everyone is eliminated; most points wins.
+ * Voice chat: each
  * player's mic flag is in the room info, and WebRTC signals are relayed between two players.
  */
 import { TICK_MS } from '../../src/config';
 import {
   AGAIN_WAIT_MS, CHAT_BURST, CHAT_KEEP, CHAT_WINDOW_MS, CLOSE_ERROR, COUNTDOWN_MS, isCharacterId, MAX_PLAYERS,
   MIN_PLAYERS_TO_START, RTC_BURST, RTC_WINDOW_MS, SILENCE_MS, START_MARGIN_MS,
-  type ChatMsg, type ClientMsg, type ErrorCode, type Phase, type PlayerInfo, type RankEntry,
+  type ChatMsg, type ClientMsg, type ErrorCode, type Mode, type Phase, type PlayerInfo, type RankEntry,
   type RemoteState, type RoomInfo, type ServerMsg,
 } from '../../src/net/protocol';
 import { cleanChat, cleanName } from '../../src/net/text';
@@ -49,6 +53,11 @@ interface Racer {
   lastHeard: number;
   lastTick: number;
   pending: RemoteState | null;
+  /** Vaquinha: deaths reported so far (a repeated report is ignored) and lives taken from the pool. */
+  deaths: number;
+  lives: number;
+  /** Vaquinha: server time of the elimination (ties on points: the later one ranks higher). */
+  outAt: number;
 }
 
 export class RoomCore {
@@ -66,11 +75,14 @@ export class RoomCore {
   ranking: RankEntry[] = [];
   /** Results phase: when the play-again wait ends (null until someone votes). */
   againAt: number | null = null;
+  /** Vaquinha: lives left in the shared pool during a race. */
+  pool = 0;
 
   constructor(
     readonly code: string,
     private now: () => number,
     private random: () => number,
+    readonly mode: Mode = 'normal',
   ) {}
 
   get size(): number {
@@ -89,7 +101,9 @@ export class RoomCore {
     const racing = this.phase === 'racing';
     return {
       code: this.code,
+      mode: this.mode,
       phase: this.phase,
+      pool: racing && this.mode === 'vaquinha' ? this.pool : null,
       players: this.players.map((p, i) => ({
         id: p.id, name: p.name, characterId: p.characterId, ready: p.ready, host: i === 0,
         alive: racing ? (this.racers.get(p.id)?.alive ?? false) : true,
@@ -104,7 +118,7 @@ export class RoomCore {
   private welcome(conn: Conn, id: string): void {
     const room = this.info();
     const extra = this.phase === 'racing'
-      ? { race: { seed: this.seed, startAt: this.startAt, racers: room.players.filter((p) => p.racing) } }
+      ? { race: { seed: this.seed, startAt: this.startAt, racers: room.players.filter((p) => p.racing), mode: this.mode, pool: this.pool } }
       : this.phase === 'results' ? { ranking: this.ranking } : {};
     conn.send({ t: 'welcome', you: id, room, chat: this.chat, ...extra });
   }
@@ -226,12 +240,14 @@ export class RoomCore {
         r.lastHeard = now;
         r.lastTick = Math.max(r.lastTick, Math.floor(msg.tick));
         r.score = Math.max(r.score, Math.floor(msg.score));
-        r.pending = { id, tick: Math.floor(msg.tick), y: msg.y, vy: msg.vy, alive: msg.alive, score: r.score };
-        if (!msg.alive) this.died(id, msg.tick, msg.score);
+        const lag = this.mode === 'vaquinha' ? Math.max(0, Math.floor(msg.lag ?? 0)) : 0;
+        r.pending = { id, tick: Math.floor(msg.tick), lag, y: msg.y, vy: msg.vy, alive: msg.alive, score: r.score };
+        // Vaquinha: a player waiting to respawn reports alive: false; only 'died' counts a death.
+        if (!msg.alive && this.mode === 'normal') this.died(id, msg.tick, msg.score);
         break;
       }
       case 'died':
-        if (this.phase === 'racing') this.died(id, msg.tick, msg.score);
+        if (this.phase === 'racing') this.died(id, msg.tick, msg.score, msg.n);
         break;
       case 'ping':
         p.conn.send({ t: 'pong', t0: msg.t0, now });
@@ -289,12 +305,15 @@ export class RoomCore {
     for (const p of racers) {
       this.racers.set(p.id, {
         id: p.id, name: p.name, characterId: p.characterId, alive: true, deathTick: Infinity, score: 0,
-        lastHeard: this.startAt, lastTick: 0, pending: null,
+        lastHeard: this.startAt, lastTick: 0, pending: null, deaths: 0, lives: 0, outAt: 0,
       });
     }
+    this.pool = this.mode === 'vaquinha' ? this.racers.size : 0;
     for (const p of this.players) p.ready = false;
     const info = this.info();
-    this.broadcast({ t: 'start', seed: this.seed, startAt: this.startAt, racers: info.players.filter((p) => p.racing) });
+    this.broadcast({
+      t: 'start', seed: this.seed, startAt: this.startAt, racers: info.players.filter((p) => p.racing), mode: this.mode, pool: this.pool,
+    });
     this.broadcastRoom();
   }
 
@@ -303,9 +322,25 @@ export class RoomCore {
     return Math.max(0, Math.floor((this.now() - this.startAt) / TICK_MS));
   }
 
-  private died(id: string, tick: number, score: number): void {
+  private died(id: string, tick: number, score: number, n?: number): void {
     const r = this.racers.get(id);
     if (!r || !r.alive) return;
+    if (this.mode === 'vaquinha') {
+      const count = Math.floor(n ?? r.deaths + 1);
+      if (count <= r.deaths) return; // already counted
+      r.deaths = count;
+      r.score = Math.max(r.score, Math.floor(score));
+      r.lastHeard = this.now();
+      if (this.pool > 0) {
+        // A life from the pool: the player comes back (client side) where it died.
+        this.pool--;
+        r.lives++;
+        this.broadcast({ t: 'life', id, name: r.name, pool: this.pool, used: r.lives, respawn: true });
+        this.broadcastRoom();
+        return;
+      }
+      this.broadcast({ t: 'life', id, name: r.name, pool: 0, used: r.lives, respawn: false });
+    }
     // A reported death can't be later than the race clock allows.
     this.kill(id, Math.min(Math.max(0, Math.floor(tick)), this.clockTick() + 60), Math.floor(score));
     this.broadcastRoom();
@@ -317,6 +352,7 @@ export class RoomCore {
     const r = this.racers.get(id);
     if (!r || !r.alive) return;
     r.alive = false;
+    r.outAt = this.now();
     r.deathTick = tick ?? Math.max(r.lastTick, Math.min(this.clockTick(), r.lastTick + Math.ceil(SILENCE_MS / TICK_MS)));
     if (score !== undefined) r.score = Math.max(r.score, score);
   }
@@ -350,7 +386,7 @@ export class RoomCore {
   private checkEnd(): void {
     if (this.phase !== 'racing') return;
     for (const r of this.racers.values()) if (r.alive) return;
-    const ranking = rank([...this.racers.values()]);
+    const ranking = this.mode === 'vaquinha' ? rankVaquinha([...this.racers.values()]) : rank([...this.racers.values()]);
     this.phase = 'results';
     this.ranking = ranking;
     this.againAt = null;
@@ -377,6 +413,19 @@ export function rank(racers: { id: string; name: string; characterId: string; de
     characterId: r.characterId,
     place: 1 + sorted.filter((o) => o.deathTick > r.deathTick).length,
     score: r.score,
+  }));
+}
+
+/** Vaquinha: most points first; then fewer lives used, then the later elimination; equal ones share a place. */
+export function rankVaquinha(racers: { id: string; name: string; characterId: string; score: number; lives: number; outAt: number }[]): RankEntry[] {
+  const sorted = [...racers].sort((a, b) => b.score - a.score || a.lives - b.lives || b.outAt - a.outAt);
+  return sorted.map((r) => ({
+    id: r.id,
+    name: r.name,
+    characterId: r.characterId,
+    place: 1 + sorted.filter((o) => o.score > r.score).length,
+    score: r.score,
+    lives: r.lives,
   }));
 }
 

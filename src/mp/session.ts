@@ -6,7 +6,7 @@
  */
 import { clientId, createRoom, RoomClient, type CloseReason } from '../net/client';
 import {
-  MIN_PLAYERS_TO_START, type ChatMsg, type PlayerInfo, type RaceStart, type RankEntry, type RemoteState, type RoomInfo,
+  MIN_PLAYERS_TO_START, type ChatMsg, type Mode, type PlayerInfo, type RaceStart, type RankEntry, type RemoteState, type RoomInfo,
 } from '../net/protocol';
 import { VoiceMesh, type MicResult } from '../net/voice';
 
@@ -14,11 +14,12 @@ export type SessionEvent =
   | { type: 'welcome' }
   | { type: 'room' }
   | { type: 'chat' }
-  | { type: 'start'; seed: number; startAtLocal: number; racers: PlayerInfo[]; spectator: boolean }
+  | { type: 'start'; seed: number; startAtLocal: number; racers: PlayerInfo[]; spectator: boolean; mode: Mode; pool: number }
   | { type: 'states'; list: RemoteState[] }
   | { type: 'results'; ranking: RankEntry[] }
   | { type: 'closed'; reason: CloseReason }
-  | { type: 'mic' };
+  | { type: 'mic' }
+  | { type: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean };
 
 export class MpSession {
   myId = '';
@@ -83,6 +84,9 @@ export class MpSession {
         case 'rtc':
           void this.voice?.signal(m.from, m.data);
           break;
+        case 'life':
+          this.onEvent({ type: 'life', id: m.id, name: m.name, pool: m.pool, used: m.used, respawn: m.respawn });
+          break;
         case 'error':
         case 'pong':
           break;
@@ -94,7 +98,7 @@ export class MpSession {
     this.ranking = null;
     this.onEvent({
       type: 'start', seed: r.seed, startAtLocal: this.client.clock.toLocal(r.startAt), racers: r.racers,
-      spectator: !r.racers.some((p) => p.id === this.myId),
+      spectator: !r.racers.some((p) => p.id === this.myId), mode: r.mode ?? 'normal', pool: r.pool ?? 0,
     });
   }
 
@@ -133,8 +137,12 @@ export class MpSession {
     return new MpSession(code, name, characterId);
   }
 
-  static async create(name: string, characterId: string): Promise<MpSession> {
-    return new MpSession(await createRoom(), name, characterId);
+  static async create(name: string, characterId: string, mode: Mode): Promise<MpSession> {
+    return new MpSession(await createRoom(mode), name, characterId);
+  }
+
+  get mode(): Mode {
+    return this.room?.mode ?? 'normal';
   }
 
   get me(): PlayerInfo | undefined {
@@ -171,16 +179,23 @@ export class MpSession {
     this.client.send({ t: 'start' });
   }
 
-  sendState(tick: number, y: number, vy: number, alive: boolean, score: number): void {
-    this.client.send({ t: 'state', tick, y: Math.round(y * 100) / 100, vy: Math.round(vy * 1000) / 1000, alive, score });
+  /** `lag`: Vaquinha, how far the own course is behind the race clock (0 in Normal). */
+  sendState(tick: number, y: number, vy: number, alive: boolean, score: number, lag = 0): void {
+    this.client.send({ t: 'state', tick, y: Math.round(y * 100) / 100, vy: Math.round(vy * 1000) / 1000, alive, score, lag });
   }
 
-  sendDied(tick: number, score: number): void {
-    this.client.send({ t: 'died', tick, score });
+  /** `n`: the own death count in this race (Vaquinha). */
+  sendDied(tick: number, score: number, n?: number): void {
+    this.client.send({ t: 'died', tick, score, n });
   }
 
   get micOn(): boolean {
     return this.voice?.micOn ?? false;
+  }
+
+  /** Why the last mic request failed (for ?debug). */
+  get micError(): string {
+    return this.voice ? this.voice.lastError : 'NO VOICE';
   }
 
   /** Turns the mic on (asks for permission the first time) or off; the room sees the change. */

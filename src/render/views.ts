@@ -547,6 +547,8 @@ export const NAME_ALIVE = 0x6cc33f;
 export const NAME_DEAD = 0x8a8a8a;
 /** Players waiting for the next round. */
 export const NAME_WAITING = 0x7fd0ff;
+/** Vaquinha: waiting to respawn (a life was used). */
+export const NAME_RESPAWN = 0xf0a040;
 export const NAME_WATCHED = 0xf6c343;
 const NAME_ROW = 13;
 
@@ -560,9 +562,10 @@ export class NamesBar {
 
   /**
    * Draws the names in 2 columns (green alive, grey dead, light blue waiting for the next round,
+   * orange waiting to respawn in Vaquinha,
    * gold the player you watch); returns the bar's bottom y. Your own name is underlined.
    */
-  draw(d: Draw2D, v: ViewCtx, names: { name: string; state: 'alive' | 'dead' | 'waiting'; me: boolean; watched: boolean }[], safeTopLp: number): number {
+  draw(d: Draw2D, v: ViewCtx, names: { name: string; state: 'alive' | 'dead' | 'waiting' | 'respawn'; me: boolean; watched: boolean }[], safeTopLp: number): number {
     const top = -v.topExtra + Math.max(4, Math.ceil(safeTopLp) + 2);
     const colW = Math.floor(v.viewW / 2);
     names.forEach((n, i) => {
@@ -571,7 +574,8 @@ export class NamesBar {
       const label = n.name;
       const x = col * colW + 6;
       const y = top + row * NAME_ROW;
-      const c = n.watched ? NAME_WATCHED : n.state === 'alive' ? NAME_ALIVE : n.state === 'waiting' ? NAME_WAITING : NAME_DEAD;
+      const c = n.watched ? NAME_WATCHED
+        : n.state === 'alive' ? NAME_ALIVE : n.state === 'waiting' ? NAME_WAITING : n.state === 'respawn' ? NAME_RESPAWN : NAME_DEAD;
       const tint = { r: ((c >> 16) & 255) / 255, g: ((c >> 8) & 255) / 255, b: (c & 255) / 255 };
       for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, label, x + ox, y + oy, 1, 'black');
       this.font.drawGL(d, L.hud + 0.5, label, x, y, 1, 'white', tint);
