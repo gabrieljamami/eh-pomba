@@ -9,6 +9,7 @@ export const pt = {
   gameOver: 'FIM DE JOGO',
   score: 'PONTOS',
   settings: 'CONFIGURAÇÕES',
+  volume: 'VOLUME',
   music: 'MÚSICA',
   sfx: 'EFEITOS SONOROS',
   haptics: 'VIBRAÇÃO',
@@ -22,6 +23,8 @@ export const pt = {
   // Menu and multiplayer
   singlePlayer: 'UM JOGADOR',
   multiplayer: 'MULTIJOGADOR',
+  /** Team rooms (red x blue). */
+  teamsMode: 'TIME X TIME',
   yourName: 'SEU NOME',
   createRoom: 'CRIAR SALA',
   roomCode: 'CÓDIGO DA SALA',
@@ -29,6 +32,8 @@ export const pt = {
   connecting: 'CONECTANDO...',
   room: 'SALA',
   invite: 'CONVIDAR',
+  /** The invite message (WhatsApp, share sheet, clipboard), with the room link. */
+  inviteText: (code: string, url: string) => `Bora jogar EH POMBA! comigo? Entra na sala ${code}: ${url}`,
   copied: 'COPIADO!',
   ready: 'PRONTO',
   notReady: 'NÃO ESTOU PRONTO',
@@ -42,14 +47,11 @@ export const pt = {
   go: 'JÁ!',
   raceRunning: 'PARTIDA EM ANDAMENTO',
   results: 'RESULTADO',
-  playAgain: 'JOGAR DE NOVO',
-  playAgainAsk: 'JOGAR DE NOVO?',
-  yourCharacter: 'SEU PERSONAGEM',
+  backToRoom: 'VOLTAR À SALA',
   // Multiplayer modes (GDD §11.8). "Vaquinha" (pooling money) is the shared-lives mode.
   mode: 'MODO',
   modes: { normal: 'NORMAL', vaquinha: 'VAQUINHA' },
   vaquinha: {
-    hint: 'VIDAS COMPARTILHADAS',
     used: (name: string) => `${name} UTILIZOU UMA VIDA DA VAQUINHA!`,
     out: (name: string) => `${name} ESTÁ FORA!`,
     youreOut: 'VOCÊ ESTÁ FORA!',
@@ -60,10 +62,19 @@ export const pt = {
     drainer: 'GASTÃO',
     tie: 'TODOS GASTARAM IGUAL',
   },
+  // Team rooms (TIME X TIME): red x blue, the team scores add up.
+  teams: {
+    red: 'VERMELHO',
+    blue: 'AZUL',
+    /** Results: after the winning team's name. */
+    won: 'VENCEU!',
+    tie: 'EMPATE!',
+    needTeams: 'PRECISA DE 1 EM CADA TIME',
+    /** Lobby: on your own row (tap it to switch team), and on a row the host armed. */
+    swap: 'TROCAR',
+  },
   micDenied: 'PERMITA O MICROFONE NAS CONFIGURAÇÕES',
   micUnavailable: 'MICROFONE INDISPONÍVEL',
-  startsIn: 'COMEÇA EM',
-  waitingOther: 'AGUARDANDO OUTRO JOGADOR',
   watching: 'ASSISTINDO',
   nextRound: 'VOCÊ JOGA NA PRÓXIMA',
   joined: 'ENTROU',
@@ -81,6 +92,8 @@ export const pt = {
   },
   // Accessible labels for icon-only buttons (screen readers; never drawn).
   a11y: {
+    volumeDown: 'Diminuir volume',
+    volumeUp: 'Aumentar volume',
     play: 'Jogar',
     previous: 'Personagem anterior',
     next: 'Próximo personagem',
@@ -95,9 +108,11 @@ export const pt = {
     share: 'Compartilhar o código da sala',
     prevPlayer: 'Jogador anterior',
     nextPlayer: 'Próximo jogador',
-    notPlayAgain: 'Não jogar de novo',
+    whatsapp: 'Convidar pelo WhatsApp',
     invite: 'Convidar amigos: compartilhar o link da sala',
     micOn: 'Desligar microfone',
     micOff: 'Ligar microfone',
+    swapTeam: (name: string, team: string) => `${name}, time ${team.toLowerCase()}: trocar de time`,
+    moveTeam: (name: string) => `Trocar ${name} de time`,
   },
 } as const;

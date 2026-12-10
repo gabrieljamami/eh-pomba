@@ -17,7 +17,11 @@ export interface Settings {
   assist: boolean;
   hazardOutline: boolean;
   muted: boolean;
+  /** Game volume in steps of 10 %, 0..VOLUME_STEPS. */
+  volume: number;
 }
+
+export const VOLUME_STEPS = 10;
 
 export interface SaveData {
   version: number;
@@ -27,8 +31,6 @@ export interface SaveData {
   selectedCharacter: string;
   /** The name shown to others in multiplayer rooms ('' until set). */
   playerName: string;
-  /** The multiplayer mode last picked for new rooms. */
-  mpMode: 'normal' | 'vaquinha';
   settings: Settings;
   stats: { runs: number; hops: number; zeroRunsInARow: number };
 }
@@ -41,8 +43,7 @@ export function defaultSave(): SaveData {
     assistBest: 0,
     selectedCharacter: 'bia',
     playerName: '',
-    mpMode: 'normal',
-    settings: { music: true, sfx: true, haptics: true, reducedMotion: null, assist: false, hazardOutline: false, muted: false },
+    settings: { music: true, sfx: true, haptics: true, reducedMotion: null, assist: false, hazardOutline: false, muted: false, volume: VOLUME_STEPS },
     stats: { runs: 0, hops: 0, zeroRunsInARow: 0 },
   };
 }
@@ -69,7 +70,6 @@ export function migrate(raw: unknown): SaveData {
     assistBest: num(r.assistBest, 0),
     selectedCharacter: typeof r.selectedCharacter === 'string' ? r.selectedCharacter : d.selectedCharacter,
     playerName: typeof r.playerName === 'string' ? cleanName(r.playerName) : '',
-    mpMode: r.mpMode === 'vaquinha' ? 'vaquinha' : 'normal',
     settings: {
       music: bool(s.music, true),
       sfx: bool(s.sfx, true),
@@ -78,6 +78,7 @@ export function migrate(raw: unknown): SaveData {
       assist: bool(s.assist, false),
       hazardOutline: bool(s.hazardOutline, false),
       muted: bool(s.muted, false),
+      volume: Math.min(VOLUME_STEPS, num(s.volume, VOLUME_STEPS)),
     },
     stats: { runs: num(st.runs, 0), hops: num(st.hops, 0), zeroRunsInARow: num(st.zeroRunsInARow, 0) },
   };

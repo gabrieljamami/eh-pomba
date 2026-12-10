@@ -16,6 +16,8 @@ const PALETTE: Record<string, string> = {
   p: '#F2B896', // skin
   P: '#D9906B', // skin shade
   n: '#211F30', // the pack buttons' outline
+  R: '#E8303C', // heart red
+  h: '#FFB3B3', // heart shine
 };
 
 export const ICONS = {
@@ -111,6 +113,25 @@ export const ICONS = {
     '#yryyyry#',
     '#########',
   ],
+  /** Team rooms: the red and the blue team's shield (lobby rows, results chart). */
+  teamRed: [
+    '#######',
+    '#hRRRR#',
+    '#RRRRR#',
+    '#RRRRR#',
+    '.#RRR#.',
+    '..#R#..',
+    '...#...',
+  ],
+  teamBlue: [
+    '#######',
+    '#sbbbb#',
+    '#bbbbb#',
+    '#bbbbb#',
+    '.#bbb#.',
+    '..#b#..',
+    '...#...',
+  ],
   /** Ready (multiplayer lobby). */
   tick: [
     '.......##',
@@ -195,19 +216,57 @@ export const ICONS = {
     '#wwwwwww#',
     '#########',
   ],
-  /** Vaquinha: the shared pool of lives (a little cow), 13 × 11. */
-  cow: [
-    '.##.......##.',
-    '#yy#.....#yy#',
-    '.#yy#####yy#.',
-    '..#wwkkwww#..',
-    '##wkkkwwwkw##',
-    '#wwwkwwwkkww#',
-    '.##wwwwwwww#.',
-    '..#ppppppp#..',
-    '..#pkpppkp#..',
-    '..#ppppppp#..',
-    '...#######...',
+  /** Vaquinha: a life of the shared pool, 11 × 10. */
+  heart: [
+    '.###...###.',
+    '#RRR#.#RRR#',
+    '#RhRR#RRRR#',
+    '#RhRRRRRRR#',
+    '#RRRRRRRRR#',
+    '.#RRRRRRR#.',
+    '..#RRRRR#..',
+    '...#RRR#...',
+    '....#R#....',
+    '.....#.....',
+  ],
+  /** Invite by WhatsApp: a white chat bubble (on the green button), 11 × 8. */
+  chat: [
+    '..#######..',
+    '.#wwwwwww#.',
+    '#wwwwwwwww#',
+    '#ww#w#w#ww#',
+    '#wwwwwwwww#',
+    '.#wwwwwww#.',
+    '.#w######..',
+    '.##........',
+  ],
+  /** Volume down: a white plate like the pack buttons, 11 × 11. */
+  minus: [
+    '.nnnnnnnnn.',
+    'nwwwwwwwwwn',
+    'nwwwwwwwwwn',
+    'nwwwwwwwwwn',
+    'nwwwwwwwwwn',
+    'nwwnnnnnwwn',
+    'nwwwwwwwwwn',
+    'nwwwwwwwwwn',
+    'nsssssssssn',
+    'nsssssssssn',
+    '.nnnnnnnnn.',
+  ],
+  /** Volume up, 11 × 11. */
+  plus: [
+    '.nnnnnnnnn.',
+    'nwwwwwwwwwn',
+    'nwwwwwwwwwn',
+    'nwwwwnwwwwn',
+    'nwwwwnwwwwn',
+    'nwwnnnnnwwn',
+    'nwwwwnwwwwn',
+    'nwwwwnwwwwn',
+    'nsssssssssn',
+    'nsssssssssn',
+    '.nnnnnnnnn.',
   ],
 } as const;
 

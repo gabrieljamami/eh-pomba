@@ -9,6 +9,7 @@ import {
 } from '../config';
 import { slideOffset } from '../sim/course';
 import { sawCentre, type WorldState } from '../sim/world';
+import type { Team } from '../net/protocol';
 import type { BitmapFont } from './font';
 import type { Draw2D } from './sprites';
 
@@ -552,6 +553,16 @@ export const NAME_RESPAWN = 0xf0a040;
 export const NAME_WATCHED = 0xf6c343;
 const NAME_ROW = 13;
 
+/** Team rooms: each team's colour (names, chips, result bars). */
+export const TEAM_COLOR: Record<Team, number> = { red: 0xe8303c, blue: 0x4fa8e8 };
+export function teamCss(t: Team): string {
+  return `#${TEAM_COLOR[t].toString(16).padStart(6, '0')}`;
+}
+/** 0xRRGGBB as r/g/b multipliers (0..1). */
+export function rgb(c: number): { r: number; g: number; b: number } {
+  return { r: ((c >> 16) & 255) / 255, g: ((c >> 8) & 255) / 255, b: (c & 255) / 255 };
+}
+
 export class NamesBar {
   constructor(private font: BitmapFont) {}
 
@@ -563,22 +574,40 @@ export class NamesBar {
   /**
    * Draws the names in 2 columns (green alive, grey dead, light blue waiting for the next round,
    * orange waiting to respawn in Vaquinha,
-   * gold the player you watch); returns the bar's bottom y. Your own name is underlined.
+   * gold the player you watch), each racer's score at the right of its column; returns the
+   * bar's bottom y. Your own name is underlined. Team rooms: the team's colour instead of green,
+   * faded while waiting (to respawn or for the next round).
    */
-  draw(d: Draw2D, v: ViewCtx, names: { name: string; state: 'alive' | 'dead' | 'waiting' | 'respawn'; me: boolean; watched: boolean }[], safeTopLp: number): number {
+  draw(
+    d: Draw2D, v: ViewCtx,
+    names: { name: string; state: 'alive' | 'dead' | 'waiting' | 'respawn'; me: boolean; watched: boolean; score?: number; team?: Team }[],
+    safeTopLp: number,
+  ): number {
     const top = -v.topExtra + Math.max(4, Math.ceil(safeTopLp) + 2);
     const colW = Math.floor(v.viewW / 2);
     names.forEach((n, i) => {
       const col = i % 2;
       const row = Math.floor(i / 2);
-      const label = n.name;
       const x = col * colW + 6;
+      // The score at the right end of the column; a long name is cut to leave room for it.
+      const score = n.score === undefined ? '' : String(n.score);
+      const scoreW = score ? this.font.width(score) : 0;
+      const room = colW - 6 - 4 - (score ? scoreW + 4 : 0);
+      let label = n.name;
+      while (label.length > 1 && this.font.width(label) > room) label = label.slice(0, -1);
       const y = top + row * NAME_ROW;
       const c = n.watched ? NAME_WATCHED
-        : n.state === 'alive' ? NAME_ALIVE : n.state === 'waiting' ? NAME_WAITING : n.state === 'respawn' ? NAME_RESPAWN : NAME_DEAD;
-      const tint = { r: ((c >> 16) & 255) / 255, g: ((c >> 8) & 255) / 255, b: (c & 255) / 255 };
+        : n.team && n.state !== 'dead' ? TEAM_COLOR[n.team]
+          : n.state === 'alive' ? NAME_ALIVE : n.state === 'waiting' ? NAME_WAITING : n.state === 'respawn' ? NAME_RESPAWN : NAME_DEAD;
+      const faded = !!n.team && !n.watched && (n.state === 'waiting' || n.state === 'respawn');
+      const tint = { ...rgb(c), alpha: faded ? 0.55 : 1 };
       for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, label, x + ox, y + oy, 1, 'black');
       this.font.drawGL(d, L.hud + 0.5, label, x, y, 1, 'white', tint);
+      if (score) {
+        const sx = (col + 1) * colW - 4 - scoreW;
+        for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, score, sx + ox, y + oy, 1, 'black');
+        this.font.drawGL(d, L.hud + 0.5, score, sx, y, 1, 'white', tint);
+      }
       if (n.me) {
         // Your own name is underlined.
         const w = this.font.width(label);

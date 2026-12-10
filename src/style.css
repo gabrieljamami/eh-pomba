@@ -183,6 +183,31 @@ canvas#game {
   gap: 6px;
   cursor: pointer;
 }
+.setting.volume {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-bottom: 4px;
+}
+.setting.volume .row {
+  align-self: center;
+  gap: 4px;
+}
+/* The volume bar: one block per 10 %. */
+.vbar {
+  display: flex;
+  gap: 1px;
+}
+.vbar span {
+  width: 7px;
+  height: 14px;
+  background: #2a1d1a;
+}
+.vbar span.on {
+  background: #f6c343;
+  box-shadow: inset 0 -2px 0 #d99a1f;
+}
 .setting .text {
   align-items: flex-start;
 }
@@ -285,6 +310,13 @@ canvas#game {
   align-items: center;
   gap: 4px;
 }
+/* The title's MULTIJOGADOR and TIME X TIME, side by side at 1x. */
+.menu-mp {
+  gap: 4px;
+}
+.menu-mp .tbtn {
+  padding: 4px 4px;
+}
 
 /* Bitmap-text buttons on a panel-coloured plate. */
 .tbtn {
@@ -311,6 +343,20 @@ canvas#game {
   box-shadow:
     inset 2px 2px 0 #8ccbf2,
     inset -2px -2px 0 #2f7db8;
+}
+.tbtn.whatsapp {
+  background: #25b35a;
+  box-shadow:
+    inset 2px 2px 0 #5fd68a,
+    inset -2px -2px 0 #17833f;
+}
+/* The lobby's invite buttons sit next to the room code: a little tighter. */
+.invite-row {
+  gap: 4px;
+}
+.invite-row .tbtn {
+  padding: 1px 5px;
+  gap: 3px;
 }
 .tbtn.danger {
   background: #d0583a;
@@ -456,6 +502,10 @@ canvas#game {
   justify-content: space-between;
   align-items: center;
 }
+.mode-row {
+  align-items: center;
+  gap: 4px;
+}
 .room-code {
   display: flex;
   flex-direction: column;
@@ -574,4 +624,32 @@ canvas#game {
 }
 .rest {
   align-items: flex-start;
+}
+
+/* Team rooms (TIME X TIME). Your own row (tap it to switch team) has a gold frame. */
+.prow.me {
+  box-shadow: inset 0 0 0 1px #f6c343;
+}
+/* A small label on a coloured plate: TROCAR on your row; TROCAR / REMOVER on a row the host armed. */
+.pill {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0 2px;
+  height: 10px;
+  display: flex;
+  align-items: center;
+  box-shadow: inset 0 0 0 1px #2a1d1a;
+  cursor: pointer;
+}
+.pill > .text {
+  margin: -1px 0;
+}
+.team-won {
+  align-items: flex-end;
+  gap: 4px;
+}
+.totals {
+  gap: 6px;
 }

@@ -80,7 +80,7 @@ export class BitmapFont {
    * Renders text to a canvas at 1 px per glyph pixel (the DOM scales it up, pixelated).
    * With `outline`, a 1 px dark outline surrounds the glyphs (canvas grows by 2 px).
    */
-  canvas(text: string, o: { color?: FontColor; outline?: boolean; shadow?: boolean; gold?: boolean } = {}): HTMLCanvasElement {
+  canvas(text: string, o: { color?: FontColor; outline?: boolean; shadow?: boolean; gold?: boolean; tint?: string } = {}): HTMLCanvasElement {
     const up = text.toUpperCase();
     const pad = o.outline ? 1 : 0;
     const shadow = o.shadow ? 1 : 0;
@@ -103,9 +103,11 @@ export class BitmapFont {
     if (o.outline) for (const [ox, oy] of OUTLINE) blit('black', ox, oy);
     if (o.shadow) blit('black', 1, 1);
     blit(o.color ?? 'white', 0, 0);
-    if (o.gold) {
+    // Gold, or any other colour (`tint`, a CSS colour): multiplies the white glyphs.
+    const tint = o.tint ?? (o.gold ? '#F6C343' : null);
+    if (tint) {
       g.globalCompositeOperation = 'multiply';
-      g.fillStyle = '#F6C343';
+      g.fillStyle = tint;
       // Tint only the glyph pixels: multiply, then restore the alpha mask.
       const mask = document.createElement('canvas');
       mask.width = c.width;

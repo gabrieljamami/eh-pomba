@@ -18,6 +18,9 @@ export const SFX_NAMES = ['hop', 'point', 'milestone', 'crash', 'fall', 'appear'
 
 const MUSIC_LEVEL = 0.32; // music sits under the SFX
 const SFX_LEVEL = 1;
+const MASTER_LEVEL = 0.9;
+/** Music level while the voice-chat mic is live (80 % quieter). */
+const VOICE_MUSIC_LEVEL = 0.2;
 
 // ---------------------------------------------------------------------------
 // Song data
@@ -155,6 +158,8 @@ export function createSound({ context } = {}) {
   let musicEnabled = true;
   let sfxEnabled = true;
   let musicLevel = 1; // duck level, 0..1
+  /** The player's volume setting, 0..1 (master). */
+  let volume = 1;
   let timer = null;
   let nextStepTime = 0;
   let stepIndex = 0;
@@ -187,7 +192,7 @@ export function createSound({ context } = {}) {
     limiter.attack.value = 0.002;
     limiter.release.value = 0.12;
     limiter.connect(ctx.destination);
-    master = makeGain(0.9, limiter);
+    master = makeGain(MASTER_LEVEL * volume, limiter);
     musicBus = makeGain(0, master);
     sfxBus = makeGain(sfxEnabled ? SFX_LEVEL : 0, master);
 
@@ -397,7 +402,8 @@ export function createSound({ context } = {}) {
   }
 
   function applyMusicGain(seconds) {
-    const target = musicEnabled ? MUSIC_LEVEL * musicLevel : 0;
+    // While the voice-chat mic is live the music plays at 20 %, so voices carry over it.
+    const target = musicEnabled ? MUSIC_LEVEL * musicLevel * (voiceActive ? VOICE_MUSIC_LEVEL : 1) : 0;
     const p = musicBus.gain;
     const now = ctx.currentTime;
     p.cancelScheduledValues(now);
@@ -485,8 +491,17 @@ export function createSound({ context } = {}) {
 
     /** Voice chat: the microphone is live (iOS audio session, see applySession). */
     setVoiceActive(on) {
+      if (voiceActive === on) return applySession();
       voiceActive = on;
       applySession();
+      if (master) applyMusicGain(0.3);
+    },
+
+    /** The volume setting, 0..1 (scales everything the game plays; voices are not included). */
+    setVolume(v) {
+      volume = Math.max(0, Math.min(1, v));
+      if (!master) return;
+      master.gain.setTargetAtTime(MASTER_LEVEL * volume, ctx.currentTime, 0.03);
     },
 
     /** Pause/resume everything (app hidden, auto-pause). */

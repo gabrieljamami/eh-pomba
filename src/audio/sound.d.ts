@@ -11,8 +11,10 @@ export interface Sound {
   duck(level: number, seconds?: number): void;
   setMusicEnabled(on: boolean): void;
   setSfxEnabled(on: boolean): void;
-  /** Voice chat: the microphone is live (iOS audio session "play-and-record"). */
+  /** Voice chat: the microphone is live (iOS audio session "play-and-record", music at 20 %). */
   setVoiceActive(on: boolean): void;
+  /** The volume setting, 0..1. */
+  setVolume(v: number): void;
   suspend(): Promise<void> | undefined;
   resume(): Promise<void> | undefined;
 }

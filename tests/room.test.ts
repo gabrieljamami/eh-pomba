@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { RoomCore, rank, rankVaquinha, type Conn } from '../server/src/roomCore';
+import { RoomCore, rank, rankVaquinha, teamTotals, type Conn } from '../server/src/roomCore';
 import {
-  AGAIN_WAIT_MS, COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, type Mode, type ServerMsg,
+  COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, teamWinner, type Mode, type ServerMsg,
+  type Team,
 } from '../src/net/protocol';
 import { cleanChat, cleanCode, cleanName, filterTyping } from '../src/net/text';
 
@@ -19,9 +20,9 @@ class FakeConn implements Conn {
   }
 }
 
-function setup(n: number, mode: Mode = 'normal') {
+function setup(n: number, mode: Mode = 'normal', teams = false) {
   let now = 1_000_000;
-  const room = new RoomCore('ABCDE', () => now, () => 0.5, mode);
+  const room = new RoomCore('ABCDE', () => now, () => 0.5, mode, teams);
   const conns: FakeConn[] = [];
   const ids: string[] = [];
   for (let k = 0; k < n; k++) {
@@ -146,7 +147,7 @@ describe('room race', () => {
     // The race still ends when the racers are out.
     room.message(ids[0], { t: 'died', tick: 10, score: 0 });
     room.message(ids[1], { t: 'died', tick: 20, score: 0 });
-    expect(room.phase).toBe('results');
+    expect(room.phase).toBe('lobby');
     expect(c.last('results')!.ranking.map((r) => r.id)).toEqual([ids[1], ids[0]]);
   });
 
@@ -169,7 +170,7 @@ describe('room race', () => {
     expect(res.map((r) => [r.id, r.place])).toEqual([[ids[0], 1], [ids[2], 2], [ids[3], 2], [ids[1], 4]]);
     expect(res[0].name).toBe('JOGADOR 0');
     expect(res[0].characterId).toBe('bia');
-    expect(room.phase).toBe('results');
+    expect(room.phase).toBe('lobby'); // back to the room
     expect(room.ranking).toEqual(res);
     expect(conns[0].last('room')!.room.players.every((p) => !p.ready)).toBe(true);
   });
@@ -201,100 +202,50 @@ describe('room race', () => {
   });
 });
 
-describe('play again', () => {
-  /** A finished race: n players on the results screen. */
-  function results(n: number) {
+describe('after a race', () => {
+  /** A finished race: n players back in the lobby. */
+  function finished(n: number) {
     const s = setup(n);
     readyAll(s.room, s.ids);
     s.room.message(s.ids[0], { t: 'start' });
     s.advance(START_MARGIN_MS + COUNTDOWN_MS + 1000);
     s.ids.forEach((id, k) => s.room.message(id, { t: 'died', tick: 10 + k, score: k }));
-    expect(s.room.phase).toBe('results');
-    const vote = (k: number, v = true) => s.room.message(s.ids[k], { t: 'ready', ready: v });
-    return { ...s, vote };
+    expect(s.room.phase).toBe('lobby');
+    return s;
   }
 
-  it('starts at once when everyone votes', () => {
-    const { room, conns, ids, vote } = results(3);
-    vote(0);
-    vote(1);
-    expect(room.phase).toBe('results');
-    vote(2);
+  it('goes back to the lobby: everyone gets ready again and the host starts', () => {
+    const { room, conns, ids } = finished(3);
+    expect(conns[0].last('room')!.room.players.every((p) => !p.ready && p.racing)).toBe(true);
+    room.message(ids[0], { t: 'start' });
+    expect(room.phase).toBe('lobby'); // nobody ready yet
+    readyAll(room, ids);
+    room.message(ids[1], { t: 'start' }); // not the host
+    expect(room.phase).toBe('lobby');
+    room.message(ids[0], { t: 'start' });
     expect(room.phase).toBe('racing');
     expect(conns[0].last('start')!.racers.map((p) => p.id)).toEqual(ids);
   });
 
-  it('starts with the voters AGAIN_WAIT_MS after the first vote; the others watch', () => {
-    const { room, conns, ids, vote, advance, now } = results(3);
-    vote(1);
-    expect(conns[0].last('room')!.room.againAt).toBe(now() + AGAIN_WAIT_MS);
-    advance(4000);
-    vote(2);
-    advance(AGAIN_WAIT_MS - 4000 - 100);
-    room.flush();
-    expect(room.phase).toBe('results');
-    advance(100);
-    room.flush();
-    expect(room.phase).toBe('racing');
-    expect(conns[0].last('start')!.racers.map((p) => p.id)).toEqual([ids[1], ids[2]]);
-    const p0 = conns[0].last('room')!.room.players.find((p) => p.id === ids[0])!;
-    expect(p0.racing).toBe(false);
-    // The racers' race ends without the one who sat out, who can vote next time.
-    room.message(ids[1], { t: 'died', tick: 5, score: 0 });
-    room.message(ids[2], { t: 'died', tick: 6, score: 0 });
-    expect(room.phase).toBe('results');
-    expect(room.ranking.map((r) => r.id)).toEqual([ids[2], ids[1]]);
-  });
-
-  it('needs two voters, even after the wait', () => {
-    const { room, vote, advance } = results(3);
-    vote(0);
-    advance(AGAIN_WAIT_MS + 5000);
-    room.flush();
-    expect(room.phase).toBe('results');
-    vote(2); // past the deadline: starts with the two voters
-    expect(room.phase).toBe('racing');
-  });
-
-  it('clears the wait when every vote is taken back', () => {
-    const { room, conns, vote } = results(2);
-    vote(0);
-    expect(conns[1].last('room')!.room.againAt).not.toBeNull();
-    vote(0, false);
-    expect(conns[1].last('room')!.room.againAt).toBeNull();
-    expect(room.phase).toBe('results');
-  });
-
-  it('starts when a player who has not voted leaves', () => {
-    const { room, ids, vote } = results(3);
-    vote(0);
-    vote(1);
-    room.leave(ids[2]);
-    expect(room.phase).toBe('racing');
-  });
-
   it('lets players change character for the next race, but not during one', () => {
-    const { room, conns, ids, vote } = results(2);
+    const { room, conns, ids } = finished(2);
     room.message(ids[1], { t: 'character', characterId: 'biel' });
     expect(conns[0].last('room')!.room.players[1].characterId).toBe('biel');
     expect(room.ranking.find((r) => r.id === ids[1])!.characterId).toBe('bia'); // the last race keeps its own
-    vote(0);
-    vote(1);
+    readyAll(room, ids);
+    room.message(ids[0], { t: 'start' });
     expect(conns[0].last('start')!.racers.map((p) => p.characterId)).toEqual(['bia', 'biel']);
     room.message(ids[0], { t: 'character', characterId: 'cayo' });
     expect(conns[1].last('room')!.room.players[0].characterId).toBe('bia');
   });
 
-  it('shows the results to a player who joins then, who can vote', () => {
-    const { room, vote } = results(2);
+  it('lets a player join the lobby then and race next', () => {
+    const { room, ids } = finished(2);
     const c = new FakeConn();
     const id = room.join(c, { t: 'hello', clientId: 'new', name: 'novo', characterId: 'biel' })!;
-    expect(c.last('welcome')!.ranking?.length).toBe(2);
-    vote(0);
-    vote(1);
-    expect(room.phase).toBe('results'); // the newcomer hasn't voted
-    room.message(id, { t: 'ready', ready: true });
-    expect(room.phase).toBe('racing');
+    expect(c.last('welcome')!.race).toBeUndefined();
+    readyAll(room, [...ids, id]);
+    room.message(ids[0], { t: 'start' });
     expect(c.last('start')!.racers.map((p) => p.id)).toContain(id);
   });
 });
@@ -309,6 +260,29 @@ describe('vaquinha', () => {
     const die = (k: number, n: number, score = 0) => s.room.message(s.ids[k], { t: 'died', tick: 100 * n, score, n });
     return { ...s, die };
   }
+
+  it('lets only the host change the mode, and only between races', () => {
+    const { room, conns, ids, advance } = setup(2);
+    room.message(ids[1], { t: 'mode', mode: 'vaquinha' });
+    expect(room.mode).toBe('normal');
+    room.message(ids[0], { t: 'mode', mode: 'vaquinha' });
+    expect(room.mode).toBe('vaquinha');
+    expect(conns[1].last('room')!.room.mode).toBe('vaquinha');
+    readyAll(room, ids);
+    room.message(ids[0], { t: 'start' });
+    expect(conns[1].last('start')).toMatchObject({ mode: 'vaquinha', pool: 2 });
+    advance(START_MARGIN_MS + COUNTDOWN_MS + 1000);
+    room.message(ids[0], { t: 'mode', mode: 'normal' }); // mid-race: refused
+    expect(room.mode).toBe('vaquinha');
+    room.message(ids[0], { t: 'died', tick: 10, score: 0, n: 1 });
+    room.message(ids[1], { t: 'died', tick: 10, score: 0, n: 1 });
+    room.message(ids[0], { t: 'died', tick: 20, score: 0, n: 2 });
+    room.message(ids[1], { t: 'died', tick: 20, score: 0, n: 2 });
+    expect(conns[0].last('results')).toBeTruthy();
+    room.message(ids[0], { t: 'mode', mode: 'normal' }); // back in the lobby: for the next race
+    expect(room.mode).toBe('normal');
+    expect(parseClientMsg(JSON.stringify({ t: 'mode', mode: 'x' }))).toBeNull();
+  });
 
   it('starts with one life per racer, in the room info and the start message', () => {
     const { room, conns } = race(3);
@@ -347,7 +321,7 @@ describe('vaquinha', () => {
     die(0, 2, 5); // and the other one
     die(0, 3, 9); // out with 9 points
     die(1, 1, 7); // out with 7, no lives used
-    expect(room.phase).toBe('results');
+    expect(room.phase).toBe('lobby');
     const ranking = conns[0].last('results')!.ranking;
     expect(ranking.map((r) => [r.id, r.score, r.lives, r.place])).toEqual([[ids[0], 9, 2, 1], [ids[1], 7, 0, 2]]);
   });
@@ -358,6 +332,99 @@ describe('vaquinha', () => {
       { id: 'b', name: 'B', characterId: 'bia', score: 5, lives: 0, outAt: 1 },
     ]);
     expect(r.map((e) => [e.id, e.place])).toEqual([['b', 1], ['a', 1]]);
+  });
+});
+
+describe('team rooms', () => {
+  const teamsOf = (s: ReturnType<typeof setup>) => s.conns[0].last('room')!.room.players.map((p) => p.team);
+  /** A team race under way: `split` gives each player's team (players join in order, then switch). */
+  function race(split: Team[], mode: Mode = 'normal') {
+    const s = setup(split.length, mode, true);
+    split.forEach((t, k) => s.room.message(s.ids[k], { t: 'team', team: t }));
+    readyAll(s.room, s.ids);
+    s.room.message(s.ids[0], { t: 'start' });
+    s.advance(START_MARGIN_MS + COUNTDOWN_MS + 5000);
+    const die = (k: number, n: number, score = 0) => s.room.message(s.ids[k], { t: 'died', tick: 100 * n, score, n });
+    return { ...s, die };
+  }
+
+  it('puts each joiner on the smaller team, and plain rooms have no teams', () => {
+    const s = setup(5, 'normal', true);
+    expect(teamsOf(s)).toEqual(['red', 'blue', 'red', 'blue', 'red']);
+    expect(s.conns[0].last('room')!.room.teams).toBe(true);
+    const plain = setup(2);
+    expect(plain.conns[0].last('room')!.room).toMatchObject({ teams: false });
+    expect(plain.conns[0].last('room')!.room.players[0].team).toBeUndefined();
+    plain.room.message(plain.ids[0], { t: 'team', team: 'blue' }); // ignored outside team rooms
+    expect(plain.conns[0].last('room')!.room.players[0].team).toBeUndefined();
+  });
+
+  it('lets players switch themselves and the host move anyone, only in the lobby', () => {
+    const s = setup(3, 'normal', true); // red, blue, red
+    s.room.message(s.ids[2], { t: 'team', team: 'blue' });
+    expect(teamsOf(s)).toEqual(['red', 'blue', 'blue']);
+    s.room.message(s.ids[1], { t: 'team', team: 'red', id: s.ids[2] }); // not the host: moves nobody else
+    expect(teamsOf(s)).toEqual(['red', 'blue', 'blue']);
+    s.room.message(s.ids[0], { t: 'team', team: 'red', id: s.ids[1] }); // the host moves p1
+    expect(teamsOf(s)).toEqual(['red', 'red', 'blue']);
+    readyAll(s.room, s.ids);
+    s.room.message(s.ids[0], { t: 'start' });
+    s.room.message(s.ids[2], { t: 'team', team: 'red' }); // mid-race: refused
+    expect(teamsOf(s)).toEqual(['red', 'red', 'blue']);
+    expect(parseClientMsg(JSON.stringify({ t: 'team', team: 'green' }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: 'team', team: 'red', id: 'p2' }))).toEqual({ t: 'team', team: 'red', id: 'p2' });
+  });
+
+  it('needs a player on each team to start, however uneven', () => {
+    const s = setup(4, 'normal', true);
+    for (const id of s.ids) s.room.message(id, { t: 'team', team: 'red' });
+    readyAll(s.room, s.ids);
+    expect(s.room.canStart(s.ids[0])).toBe(false);
+    s.room.message(s.ids[3], { t: 'team', team: 'blue' }); // 3 x 1
+    expect(s.room.canStart(s.ids[0])).toBe(true);
+    s.room.message(s.ids[0], { t: 'start' });
+    expect(s.conns[1].last('start')!.racers.map((p) => p.team)).toEqual(['red', 'red', 'red', 'blue']);
+  });
+
+  it('adds up each team\'s points: the higher total wins', () => {
+    const { room, conns, ids, die } = race(['red', 'red', 'blue']);
+    die(0, 1, 3);
+    die(1, 2, 4);
+    die(2, 3, 6); // blue lasts longest, but red has 7
+    expect(room.phase).toBe('lobby');
+    const res = conns[0].last('results')!;
+    expect(res).toMatchObject({ mode: 'normal', teams: { red: 7, blue: 6 } });
+    expect(res.ranking.map((r) => [r.id, r.team, r.place])).toEqual([[ids[2], 'blue', 1], [ids[1], 'red', 2], [ids[0], 'red', 3]]);
+    expect(teamWinner(res.teams!)).toBe('red');
+    expect(teamWinner({ red: 5, blue: 5 })).toBeNull();
+    expect(teamTotals([{ team: 'blue', score: 2 }, { team: 'blue', score: 3 }, { score: 9 }])).toEqual({ red: 0, blue: 5 });
+  });
+
+  it('keeps a pool of lives per team in Vaquinha (3 x 2: 3 and 2)', () => {
+    const { room, conns, ids, die } = race(['red', 'red', 'red', 'blue', 'blue'], 'vaquinha');
+    expect(conns[0].last('start')).toMatchObject({ teams: true, pools: { red: 3, blue: 2 } });
+    expect(conns[0].last('room')!.room.pools).toEqual({ red: 3, blue: 2 });
+    die(3, 1);
+    expect(conns[0].last('life')).toEqual({ t: 'life', id: ids[3], name: 'JOGADOR 3', pool: 1, used: 1, respawn: true, team: 'blue' });
+    die(4, 1);
+    expect(room.pools).toEqual({ red: 3, blue: 0 });
+    die(4, 2, 5); // blue's pool is empty: out, while red still has 3 lives
+    expect(conns[0].last('life')).toMatchObject({ id: ids[4], respawn: false, team: 'blue' });
+    die(0, 1);
+    expect(conns[0].last('life')).toMatchObject({ id: ids[0], pool: 2, respawn: true, team: 'red' });
+    expect(room.pools).toEqual({ red: 2, blue: 0 });
+  });
+
+  it('gives a mid-race joiner a team for the next round, and still caps the room at 10', () => {
+    const s = race(['red', 'blue']);
+    const c = new FakeConn();
+    const id = s.room.join(c, { t: 'hello', clientId: 'late', name: 'tarde', characterId: 'bia' })!;
+    const me = c.last('welcome')!.room.players.find((p) => p.id === id)!;
+    expect(me).toMatchObject({ team: 'red', racing: false });
+    const full = setup(MAX_PLAYERS, 'normal', true);
+    const extra = new FakeConn();
+    expect(full.room.join(extra, { t: 'hello', clientId: 'x', name: 'x', characterId: 'bia' })).toBeNull();
+    expect(extra.last('error')!.code).toBe('FULL');
   });
 });
 

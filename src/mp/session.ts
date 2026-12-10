@@ -1,12 +1,13 @@
 /**
- * The client side of being in a room: the connection, the lobby (players, chat), the race
- * start, the results and the play-again vote. The game state machine (fsm.ts) reads it and
+ * The client side of being in a room: the connection, the lobby (players, chat, teams), the race
+ * start and the results. The game state machine (fsm.ts) reads it and
  * reacts to its events. Joining mid-race delivers the race as a 'start' once the server clock
  * is synced (the start time is in server time). It also owns the voice chat (net/voice.ts).
  */
 import { clientId, createRoom, RoomClient, type CloseReason } from '../net/client';
 import {
-  MIN_PLAYERS_TO_START, type ChatMsg, type Mode, type PlayerInfo, type RaceStart, type RankEntry, type RemoteState, type RoomInfo,
+  MIN_PLAYERS_TO_START, TEAMS, type ChatMsg, type Mode, type PlayerInfo, type RaceStart, type RemoteState, type Results,
+  type RoomInfo, type Team, type TeamCounts,
 } from '../net/protocol';
 import { VoiceMesh, type MicResult } from '../net/voice';
 
@@ -14,18 +15,22 @@ export type SessionEvent =
   | { type: 'welcome' }
   | { type: 'room' }
   | { type: 'chat' }
-  | { type: 'start'; seed: number; startAtLocal: number; racers: PlayerInfo[]; spectator: boolean; mode: Mode; pool: number }
+  | {
+    type: 'start'; seed: number; startAtLocal: number; racers: PlayerInfo[]; spectator: boolean; mode: Mode; pool: number;
+    /** Team rooms; `pools`: Vaquinha, each team's lives at the start. */
+    teams: boolean; pools: TeamCounts | null;
+  }
   | { type: 'states'; list: RemoteState[] }
-  | { type: 'results'; ranking: RankEntry[] }
+  | { type: 'results'; results: Results }
   | { type: 'closed'; reason: CloseReason }
   | { type: 'mic' }
-  | { type: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean };
+  | { type: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean; team?: Team };
 
 export class MpSession {
   myId = '';
   room: RoomInfo | null = null;
   chat: ChatMsg[] = [];
-  ranking: RankEntry[] | null = null;
+  results: Results | null = null;
   onEvent: (e: SessionEvent) => void = () => {};
   /** Voice chat, from the welcome on. */
   voice: VoiceMesh | null = null;
@@ -47,7 +52,6 @@ export class MpSession {
           this.myId = m.you;
           this.room = m.room;
           this.chat = [...m.chat];
-          this.ranking = m.ranking ?? null;
           this.voice?.close();
           this.voice = new VoiceMesh(m.you, (to, data) => this.client.send({ t: 'rtc', to, data }));
           this.voice.setOutputMuted(this.voiceMuted);
@@ -78,14 +82,14 @@ export class MpSession {
           break;
         case 'results':
           this.dropHeld();
-          this.ranking = m.ranking;
-          this.onEvent({ type: 'results', ranking: m.ranking });
+          this.results = { ranking: m.ranking, mode: m.mode ?? 'normal', ...(m.teams ? { teams: m.teams } : {}) };
+          this.onEvent({ type: 'results', results: this.results });
           break;
         case 'rtc':
           void this.voice?.signal(m.from, m.data);
           break;
         case 'life':
-          this.onEvent({ type: 'life', id: m.id, name: m.name, pool: m.pool, used: m.used, respawn: m.respawn });
+          this.onEvent({ type: 'life', id: m.id, name: m.name, pool: m.pool, used: m.used, respawn: m.respawn, team: m.team });
           break;
         case 'error':
         case 'pong':
@@ -95,10 +99,11 @@ export class MpSession {
   }
 
   private emitStart(r: RaceStart): void {
-    this.ranking = null;
+    this.results = null;
     this.onEvent({
       type: 'start', seed: r.seed, startAtLocal: this.client.clock.toLocal(r.startAt), racers: r.racers,
       spectator: !r.racers.some((p) => p.id === this.myId), mode: r.mode ?? 'normal', pool: r.pool ?? 0,
+      teams: r.teams ?? false, pools: r.pools ?? null,
     });
   }
 
@@ -127,22 +132,28 @@ export class MpSession {
     return this.heldRace !== null;
   }
 
-  /** Results phase: local time the play-again wait ends, or null. */
-  get againAtLocal(): number | null {
-    const a = this.room?.againAt;
-    return a == null ? null : this.client.clock.toLocal(a);
-  }
-
   static join(code: string, name: string, characterId: string): MpSession {
     return new MpSession(code, name, characterId);
   }
 
-  static async create(name: string, characterId: string, mode: Mode): Promise<MpSession> {
-    return new MpSession(await createRoom(mode), name, characterId);
+  /** `teams`: a team room (TIME X TIME). */
+  static async create(name: string, characterId: string, teams = false): Promise<MpSession> {
+    return new MpSession(await createRoom(teams), name, characterId);
   }
 
   get mode(): Mode {
     return this.room?.mode ?? 'normal';
+  }
+
+  /** A team room. */
+  get teams(): boolean {
+    return this.room?.teams ?? false;
+  }
+
+  /** Team rooms: whether both teams have a player (the server's start rule). */
+  get teamsFilled(): boolean {
+    const players = this.room?.players ?? [];
+    return !this.teams || TEAMS.every((t) => players.some((p) => p.team === t));
   }
 
   get me(): PlayerInfo | undefined {
@@ -156,11 +167,22 @@ export class MpSession {
   /** The server's start rule, for enabling the host's start button. */
   get canStart(): boolean {
     const r = this.room;
-    return !!r && r.phase === 'lobby' && this.isHost && r.players.length >= MIN_PLAYERS_TO_START && r.players.every((p) => p.ready);
+    return !!r && r.phase === 'lobby' && this.isHost && r.players.length >= MIN_PLAYERS_TO_START && r.players.every((p) => p.ready)
+      && this.teamsFilled;
   }
 
   setReady(ready: boolean): void {
     this.client.send({ t: 'ready', ready });
+  }
+
+  /** Host only, between races: the mode of the next race. */
+  setMode(mode: Mode): void {
+    this.client.send({ t: 'mode', mode });
+  }
+
+  /** Team rooms, between races: join `team`, or (host only) move player `id` there. */
+  setTeam(team: Team, id?: string): void {
+    this.client.send(id && id !== this.myId ? { t: 'team', team, id } : { t: 'team', team });
   }
 
   setCharacter(characterId: string): void {

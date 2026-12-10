@@ -62,8 +62,8 @@ describe('race', () => {
     race.advance(1000 + 600 * TICK_MS, () => false, () => {});
     expect(race.world.tick).toBe(600 - REMOTE_DELAY_TICKS);
     expect(race.names()).toEqual([
-      { name: 'ANA', me: true, state: 'dead', watched: false },
-      { name: 'BETO', me: false, state: 'alive', watched: false },
+      { name: 'ANA', me: true, state: 'dead', watched: false, score: 0 },
+      { name: 'BETO', me: false, state: 'alive', watched: false, score: 0 },
     ]);
   });
 
@@ -191,5 +191,40 @@ describe('vaquinha race', () => {
     expect(race.names()[1].state).toBe('alive');
     race.onLife('p2', 0, 2, false, at(400));
     expect(race.names()[1].state).toBe('dead');
+  });
+});
+
+describe('team race', () => {
+  const p = (id: string, team: 'red' | 'blue') => ({
+    id, name: id.toUpperCase(), characterId: 'bia', ready: true, host: id === 'p1', alive: true, racing: true, mic: false, team,
+  });
+  const racers = [p('p1', 'red'), p('p2', 'red'), p('p3', 'blue')];
+
+  it('follows the own team\'s pool of lives', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 3, true, { red: 2, blue: 1 });
+    expect(race.viewTeam).toBe('red');
+    expect(race.pool).toBe(2);
+    race.onLife('p3', 0, 1, true, 2000, 'blue'); // the other team's life: not ours
+    expect(race.pool).toBe(2);
+    expect(race.pools).toEqual({ red: 2, blue: 0 });
+    race.onLife('p2', 1, 1, true, 2000, 'red');
+    expect(race.pool).toBe(1);
+  });
+
+  it('shows the watched player\'s team pool to a spectator, and every name\'s team', () => {
+    const race = new MpRace(42, 1000, racers, 'p9', 'vaquinha', 3, true, { red: 2, blue: 1 });
+    race.watchId = 'p3';
+    expect(race.viewTeam).toBe('blue');
+    expect(race.pool).toBe(1);
+    race.setRoom([...racers, { ...p('p9', 'blue'), racing: false }]);
+    expect(race.names().map((n) => n.team)).toEqual(['red', 'red', 'blue', 'blue']);
+  });
+
+  it('carries no team outside team rooms', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 3);
+    expect(race.viewTeam).toBeUndefined();
+    expect(race.names().every((n) => n.team === undefined)).toBe(true);
+    race.onLife('p3', 2, 1, true, 2000);
+    expect(race.pool).toBe(2);
   });
 });

@@ -13,9 +13,12 @@
  * and the course runs `lag` ticks behind the race clock from then on. Every player reports its
  * lag, so others are drawn where they really are on the course: the course is the same
  * function of its tick for everyone, and `scrollAt` gives its scroll at any tick.
+ *
+ * Team rooms: every racer has a team; in Vaquinha each team has its own pool, and `pool` is
+ * the pool of the own team (a spectator: of the watched player's team).
  */
 import { INVULN_TICKS, RESPAWN_TICKS, TICK_MS } from '../config';
-import type { Mode, PlayerInfo, RemoteState } from '../net/protocol';
+import type { Mode, PlayerInfo, RemoteState, Team, TeamCounts } from '../net/protocol';
 import { createWorld, respawn, spectateStep, step, type WorldState } from '../sim/world';
 
 /** Most ticks simulated in one frame (5 s), so a long-hidden tab catches up over a few frames. */
@@ -32,6 +35,10 @@ export interface NameEntry {
   state: NameState;
   me: boolean;
   watched: boolean;
+  /** Racers: the score (others: as of their newest state). */
+  score?: number;
+  /** Team rooms. */
+  team?: Team;
 }
 
 export interface Remote {
@@ -47,13 +54,15 @@ export interface Remote {
   diedAt: number | null;
   /** Vaquinha: eliminated (out of the race for good; `alive` alone may come back). */
   out: boolean;
+  /** Team rooms. */
+  team?: Team;
 }
 
 export class MpRace {
   readonly world: WorldState;
   readonly remotes = new Map<string, Remote>();
   /** Racers in join order (for the names bar). */
-  readonly order: { id: string; name: string }[];
+  readonly order: { id: string; name: string; team?: Team }[];
   /** Score when the own player died (the course keeps counting after). */
   myScore = 0;
   myDeathTick: number | null = null;
@@ -62,9 +71,10 @@ export class MpRace {
   /** The remote player being watched after your death. */
   watchId: string | null = null;
   /** Room players not in this race (they play the next round), in join order. */
-  waiting: { id: string; name: string }[] = [];
-  /** Vaquinha: lives left in the shared pool, and lives each racer took. */
-  pool: number;
+  waiting: { id: string; name: string; team?: Team }[] = [];
+  /** Vaquinha: lives left in the shared pool (team rooms: in each team's pool), and lives each racer took. */
+  private sharedPool: number;
+  readonly pools: TeamCounts;
   readonly livesUsed = new Map<string, number>();
   /** Vaquinha: ticks the own course is behind the race clock (grows by each respawn wait). */
   lag = 0;
@@ -86,20 +96,43 @@ export class MpRace {
     readonly myId: string,
     readonly mode: Mode = 'normal',
     pool = 0,
+    /** A team room. */
+    readonly teams = false,
+    pools: TeamCounts | null = null,
   ) {
-    this.pool = pool;
+    this.sharedPool = pool;
+    this.pools = { red: 0, blue: 0, ...pools };
     this.timeline = createWorld({ seed, assist: false, easyStart: false });
     this.timeline.alive = false;
     this.world = createWorld({ seed, assist: false, easyStart: false });
     this.spectator = !racers.some((r) => r.id === myId);
     if (this.spectator) this.world.alive = false;
-    this.order = racers.map((r) => ({ id: r.id, name: r.name }));
+    this.order = racers.map((r) => ({ id: r.id, name: r.name, team: teams ? r.team : undefined }));
     for (const r of racers) {
       if (r.id === myId) continue;
       this.remotes.set(r.id, {
         id: r.id, name: r.name, characterId: r.characterId, alive: true, snaps: [], deathShown: false, hops: 0, diedAt: null, out: false,
+        team: teams ? r.team : undefined,
       });
     }
+  }
+
+  /** Team rooms: the team a racer is on. */
+  teamOf(id: string): Team | undefined {
+    return this.order.find((o) => o.id === id)?.team;
+  }
+
+  /** Team rooms: the own team; a spectator follows the watched player's team. */
+  get viewTeam(): Team | undefined {
+    if (!this.teams) return undefined;
+    return this.spectator ? this.watched?.team : this.teamOf(this.myId);
+  }
+
+  /** Vaquinha: the lives left in the pool the player draws from (team rooms: the own team's; see viewTeam). */
+  get pool(): number {
+    if (!this.teams) return this.sharedPool;
+    const t = this.viewTeam;
+    return t ? this.pools[t] : 0;
   }
 
   get alive(): boolean {
@@ -197,9 +230,14 @@ export class MpRace {
     }
   }
 
-  /** Vaquinha: the server's answer to a death. Returns whether it was about the own player. */
-  onLife(id: string, pool: number, used: number, granted: boolean, now: number): boolean {
-    this.pool = pool;
+  /**
+   * Vaquinha: the server's answer to a death. `team` (team rooms): the racer's team, whose pool
+   * `pool` is. Returns whether it was about the own player.
+   */
+  onLife(id: string, pool: number, used: number, granted: boolean, now: number, team?: Team): boolean {
+    const t = team ?? this.teamOf(id);
+    if (this.teams && t) this.pools[t] = pool;
+    else this.sharedPool = pool;
     this.livesUsed.set(id, used);
     if (id !== this.myId) {
       const r = this.remotes.get(id);
@@ -225,11 +263,11 @@ export class MpRace {
     return this.world.alive ? this.world.score : this.myScore;
   }
 
-  /** A remote player's score as of the newest snapshot at or before a tick. */
+  /** A remote player's score as of the newest snapshot at or before a clock tick. */
   remoteScoreAt(r: Remote, tick: number): number {
     let score = 0;
     for (const s of r.snaps) {
-      if (s.tick > tick) break;
+      if (s.tick + (s.lag ?? 0) > tick) break;
       score = s.score;
     }
     return score;
@@ -317,7 +355,8 @@ export class MpRace {
         r.out = true;
       }
     }
-    this.waiting = players.filter((p) => !this.order.some((o) => o.id === p.id)).map((p) => ({ id: p.id, name: p.name }));
+    this.waiting = players.filter((p) => !this.order.some((o) => o.id === p.id))
+      .map((p) => ({ id: p.id, name: p.name, team: this.teams ? p.team : undefined }));
   }
 
   /**
@@ -362,9 +401,12 @@ export class MpRace {
       const alive = me ? this.world.alive : (r?.alive ?? false);
       const out = me ? !this.vaquinha || this.out : !this.vaquinha || (r?.out ?? true);
       const state: NameState = alive ? 'alive' : out ? 'dead' : 'respawn';
-      return { name: o.name, me, state, watched: o.id === this.watchId };
+      const score = me ? this.score : (r?.snaps[r.snaps.length - 1]?.score ?? 0);
+      return { name: o.name, me, state, watched: o.id === this.watchId, score, team: o.team };
     });
-    const waiting: NameEntry[] = this.waiting.map((p) => ({ name: p.name, me: p.id === this.myId, state: 'waiting', watched: false }));
+    const waiting: NameEntry[] = this.waiting.map((p) => ({
+      name: p.name, me: p.id === this.myId, state: 'waiting', watched: false, team: p.team,
+    }));
     return [...racers, ...waiting];
   }
 }

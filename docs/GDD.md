@@ -276,16 +276,15 @@ stateDiagram-v2
     Title --> Settings: Settings button
     Settings --> Title: Close
     Title --> Ready: UM JOGADOR / tap character
-    Title --> MpMenu: MULTIJOGADOR
+    Title --> MpMenu: MULTIJOGADOR / TIME X TIME (team rooms)
     MpMenu --> Lobby: CRIAR SALA / ENTRAR (code)
     MpMenu --> MpRacing: ENTRAR mid-race (watch, play the next round)
-    MpMenu --> Podium: ENTRAR on the results screen
     Lobby --> MpMenu: back / kicked / connection lost
     Lobby --> MpCountdown: host taps INICIAR (all ready, ≥ 2 players)
     MpCountdown --> MpRacing: shared start time (3 s)
     MpRacing --> Podium: everyone dead (results from the server)
-    Podium --> MpCountdown: everyone voted JOGAR DE NOVO, or 10 s after the first vote
-    Podium --> MpMenu: back / connection lost
+    Podium --> Lobby: after the winner's celebration, or VOLTAR À SALA
+    Podium --> MpMenu: connection lost
     Ready --> Playing: first tap (hops)
     Playing --> Crashing: collision
     Playing --> Paused: app hidden / blur
@@ -310,7 +309,8 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 | | Best score | "RECORDE 41" (overall), small, above the Play button. Hidden if 0. |
 | | Settings button | `Settings.png`, bottom-left. |
 | | Sound toggle | `Volume.png`, bottom-right. Mutes all audio, with a crossed-out state. |
-| **Settings** (modal) | Toggles | Music on/off, SFX on/off, Haptics on/off (hidden on iOS), Reduced motion, Assist mode, Hazard outlines. Each row: an icon + its pt-BR label (§9.1) + a pixel checkbox. |
+| **Settings** (modal) | Volume | First row: "VOLUME", then − / a 10-block gold bar / + (steps of 10 %, saved as `settings.volume` 0–10, default 10). It scales all game audio (`sound.setVolume`), not the voice chat. |
+| | Toggles | Music on/off, SFX on/off, Haptics on/off (hidden on iOS), Reduced motion, Assist mode, Hazard outlines. Each row: an icon + its pt-BR label (§9.1) + a pixel checkbox. |
 | | Close button | `Close.png`, top-right of the panel. |
 | **Ready** | Character | Hovering at (56, 168) with an idle bob. |
 | | Tap icon | A pixel finger icon pulsing (scale 1 ↔ 1.15, 0.6 s) under the character. Shown on the first 3 runs, and again after 3 zero-score runs. No text. |
@@ -322,36 +322,47 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 | | Character best | The character in its dazed pose (Bia/Biel: crash pose 6, sitting with stars; pack heroes: the last `hit` frame) at 2×, next to its best. |
 | | Restart button | `Restart.png` at 3×, centred. Tapping anywhere outside Home does the same. |
 | | Home button | `Back.png` → Title (to change character or settings). |
+| **Title** | Menu | **UM JOGADOR** at 2×, and under it **MULTIJOGADOR** and **TIME X TIME** side by side at 1× (three 2× buttons don't fit above the corner buttons on a 384 lp tall view). |
 | **Multiplayer menu** | Name field | "SEU NOME", 1–10 characters, filtered as you type to the font's characters (uppercase; accents kept; others folded or dropped). Saved as `playerName`. |
-| | Mode | "MODO" with **NORMAL** and **VAQUINHA** buttons (the picked one green); under VAQUINHA a gold "VIDAS COMPARTILHADAS". It sets the mode of rooms you **create** (saved as `mpMode`); joining takes the room's mode. |
-| | Create / join | **CRIAR SALA** (asks the server for a 5-character code, in the picked mode), or a code field + **ENTRAR**. A `?sala=CODE` link opens this screen with the code filled in. Errors show below in pt-BR. |
+| | Create / join | **CRIAR SALA** (asks the server for a 5-character code; the room starts in Normal and the host picks the mode inside it), or a code field + **ENTRAR**. A `?sala=CODE` link opens this screen with the code filled in. Errors show below in pt-BR. Opened from **TIME X TIME**, the title reads "TIME X TIME" and CRIAR SALA makes a team room; ENTRAR joins any room, whatever its kind. |
 | | Back | `Back.png` → Title. |
-| **Lobby** (waiting room) | Room code + invite | Top row: "SALA" at 1× over the code at 2× in gold (a label, for people typing it in), and at the right a sky-blue **CONVIDAR** button (`tbtn.share`, `#4FA8E8`) with a share icon. It shares the `?sala=CODE` link (Web Share API, else copies it to the clipboard and shows a tick and "COPIADO!" for 1.5 s). |
+| **Lobby** (waiting room) | Room code + invite | Top row: "SALA" at 1× over the code at 2× in gold (a label, for people typing it in), and at the right two buttons. A green **WhatsApp** button (`tbtn.whatsapp`, a white chat bubble) opens `https://wa.me/?text=…` in a new tab, which opens WhatsApp (or WhatsApp Web) with the invite typed in, so the room stays open. A sky-blue **CONVIDAR** button (`tbtn.share`, `#4FA8E8`) with a share icon opens the share sheet (Web Share API), else copies the invite to the clipboard and shows a tick and "COPIADO!" for 1.5 s. The invite is one text, "Bora jogar EH POMBA! comigo? Entra na sala CODE: link" with the `?sala=CODE` link inside it: the share sheet gets no separate `url`, because WhatsApp's iOS share extension can drop a share that has both. |
 | | Player list | Up to 10 rows: crown for the host, name (yours in gold) with a small mic when that player's mic is live, character name, a check when ready. The host taps a row to arm **REMOVER**, then taps again to kick. A kicked player can't rejoin that room. |
-| | Chat | The last 5 messages and a text field (≤ 80 characters, ≤ 2 messages a second), send, and the **mic button** (voice chat, §11.8): 21 × 22 at 1×, crossed out on white when muted (the default on every join), green when live. |
+| | Mode | Under the 10 player rows: "MODO" and, for the host, **NORMAL** / **VAQUINHA** buttons (the picked one green); the others see "MODO" and the picked mode in gold. |
+| | Chat | The last 4 messages and a text field (≤ 80 characters, ≤ 2 messages a second), send, and the **mic button** (voice chat, §11.8): 21 × 22 at 1×, crossed out on white when muted (the default on every join), green when live. |
 | | Character | Your character's name at 1× in gold right under the chat field (y 262), then the character at 1× (feet at y 326) with ◀ ▶ arrows. Characters may repeat. |
 | | Status | "PRECISA DE 2 JOGADORES", "AGUARDANDO TODOS PRONTOS" or "AGUARDANDO O ANFITRIÃO". |
 | | Buttons | Back, **PRONTO** (toggle, green with a check when on), **INICIAR** (host only; enabled when everyone, host included, is ready and there are ≥ 2 players). |
 | **Countdown** | Digits | 3 → 1 at 4× (one `ui_tap` each), then "JÁ!". Every racer hovers at the start: yours in colour with a white marker above the head, the others as black shadows. |
-| **Race** | Names bar | Every racer's name at the top in 2 columns: **green** alive, **grey** dead, yours underlined. Your score sits under it. The mic button sits at the left under the names (countdown, race and watching); tapping it never flaps. |
+| **Race** | Names bar | Every racer's name at the top in 2 columns: **green** alive, **grey** dead, yours underlined, with that player's score at the right end of the column (same colour; a long name is cut to make room). Your score (or the watched player's) also sits large under it. The mic button sits at the left under the names (countdown, race and watching); tapping it never flaps. |
 | | Others | Black shadows at 55 % opacity behind your character, drawn ~200 ms in the past and interpolated. No player-player collision. No pause: a hidden tab keeps the clock and dies. |
 | | Watching | After your death fall (600 ms), the shadows go away and you watch **one** living player in full colour with their name above the head; the course then runs ~200 ms behind the clock so it lines up with them. Your score line shows theirs, and their name is gold in the names bar. ◀ ▶ at the bottom ("ASSISTINDO" + name) or a tap anywhere switches player. When the watched player dies, their fall plays and it moves to the next living one after 1 s. |
 | | Late joiners | Players who join mid-race (or sat the round out) watch it from the start, with "VOCÊ JOGA NA PRÓXIMA" above the ◀ ▶ bar. The racers see them in **light blue** in the names bar and a "NOME ENTROU" line for 2.5 s. |
 | **Results** | Reveal | "RESULTADO", then a horizontal bar chart of everyone's score (place 1 on top, bar length ∝ score, gold for 1st, blue for the rest, the score after the bar, your name in gold). After 0.5 s the rows appear from the **last place up, one a second**. Then the winner(s) (last to die; ties share a place): name at 2× in gold, "N PONTOS" and the character bouncing with confetti for 3 s (`milestone`, plus `new_best` if it's you). |
-| | Play again | After the celebration the screen stays (no return to the lobby). Every room player is listed (those not in the race under the chart, name only) with a check when they voted. **JOGAR DE NOVO** toggles your vote. Status: "JOGAR DE NOVO?", "COMEÇA EM n" once 2+ voted, "AGUARDANDO OUTRO JOGADOR", "PRECISA DE 2 JOGADORES". The next race starts when everyone has voted, or 10 s after the first vote with the voters only (≥ 2); the others watch it and can vote next time. Also the room chat (2 lines, with the mic button), a small mic after the names of players whose mic is live, and Back (leave the room). A player who joins now sees the results already revealed and can vote. |
-| | Change character | When the vote shows, the top switches from the winner to **your** character ("SEU PERSONAGEM" above it, the character at 1× at the winner's spot, its name in gold below) between 2× ◀ ▶ buttons. The change is for the next race; the ranking keeps the characters that raced, and the winner stays marked by the gold bar. |
+| | Back to the room | After the celebration everyone goes back to the room's **lobby** (the room is already back in its lobby phase, everyone not ready), where they change character, chat, pick the mode (host) and get ready for the next race. **VOLTAR À SALA** at the bottom goes there at once. A small mic follows the names of players whose mic is live; players who left are greyed out. |
 
 **Vaquinha mode** (shared lives; "vaquinha" is pooling money among friends). Rules in §11.8.
 
 | Screen | Element | Vaquinha |
 |---|---|---|
-| **Lobby** | Room label | "SALA - VAQUINHA" over the code. |
-| **Race** | Pool | At the right under the names bar: a cow icon and the lives left at 2× (gold at 1 or 0), visible to everyone. It jumps (scale + flash, 600 ms) when a life is taken. At 1 a blinking "ÚLTIMA VIDA!", at 0 "VAQUINHA VAZIA!" under it. |
+| **Race** | Pool | At the right under the names bar: a red heart and the lives left at 2× (gold at 1 or 0), visible to everyone. It jumps (scale + flash, 600 ms) when a life is taken. At 1 a blinking "ÚLTIMA VIDA!", at 0 "VAQUINHA VAZIA!" under it. |
 | | Messages | "NOME UTILIZOU UMA VIDA DA VAQUINHA!" ("VOCÊ" for yours) for 2.5 s under the pool; when the pool is empty, "NOME ESTÁ FORA!" / "VOCÊ ESTÁ FORA!". |
 | | Your death | The crash plays, then 3, 2, 1 at 4× (the countdown digits) while your course waits where you died. You come back at the same spot of the course, at the centre of the nearest gap (`safeY`), with `appear`, a puff, and 2 s of invulnerability (blinking every 100 ms; a steady fade with reduced motion; you can't hit anything and can't fall below the ground). Your score is kept. |
 | | Others | After respawning you're behind the clock, so the others are drawn where they are on **your** course: ahead of you to the right (or off screen), a player behind you to the left. Waiting players are **orange** in the names bar. Players out are grey. Watching starts only once you're out. |
-| **Results** | Chart | Each row also shows a cow and the lives that player used. Ranking by score (§11.8), so the last one alive doesn't necessarily win. |
-| | Awards | Under the chart, with the winner: **CONTRIBUIDOR** (fewest lives used, up to 2 names and "+n") and **GASTÃO** (most). If everyone used the same number, one line "TODOS GASTARAM IGUAL (n)". The status and chat move down to fit them. |
+| **Results** | Chart | Each row also shows a heart and the lives that player used. Ranking by score (§11.8), so the last one alive doesn't necessarily win. |
+| | Awards | Under the chart, with the winner: **CONTRIBUIDOR** (fewest lives used, up to 2 names and "+n") and **GASTÃO** (most). If everyone used the same number, one line "TODOS GASTARAM IGUAL (n)". |
+
+**Team rooms** (TIME X TIME: red x blue, the team scores add up). Rules in §11.8. Both modes work in them; in Vaquinha each team has its own pool. Team colours: red `#E8303C`, blue `#4FA8E8`.
+
+| Screen | Element | Team rooms |
+|---|---|---|
+| **Lobby** | Player list | Each row has the team's shield after the crown, and the name in the team's colour. Your own row has a gold frame and, instead of your character's name, a **TROCAR** plate in the other team's colour: tapping your row switches your team. The host's armed row offers **TROCAR** (moves that player to the other team) and **REMOVER**; tapping the rest of the row disarms it. Joiners go to the smaller team (red on a tie). Teams can be uneven (2x1, 5x2, 9x1). |
+| | Status | "PRECISA DE 1 EM CADA TIME" while a team is empty (INICIAR stays off). |
+| **Race** | Names bar | Names in the team's colour while alive (faded while waiting to respawn or for the next round), grey once dead or out, gold for the player you watch. |
+| | Watching | The watched player's name above the head is in the team's colour. |
+| | Pool (Vaquinha) | The heart counter shows your team's pool (a spectator: the watched player's team). Life and out messages are shown for both teams. |
+| **Results** | Winner | The winning team's name at 2× in its colour with "VENCEU!", or "EMPATE!" in gold; under the character, both totals ("12 X 9", each in its team's colour). The best player(s) of the winning team celebrate (a tie: the first place); `new_best` plays for everyone on the winning team. |
+| | Chart | The team's shield on each row and the bar in the team's colour. |
 
 ### 9.1 Language: pt-BR strings
 
@@ -368,7 +379,7 @@ The whole game is in Brazilian Portuguese. All strings live in one module (`src/
 | `gameOver` | FIM DE JOGO | Game Over panel header |
 | `score` | PONTOS | Game Over label above the run's score |
 | `settings` | CONFIGURAÇÕES | Settings panel header |
-| `music` | MÚSICA | Settings |
+| `volume`, `music` | VOLUME, MÚSICA | Settings |
 | `sfx` | EFEITOS SONOROS | Settings |
 | `haptics` | VIBRAÇÃO | Settings (Android) |
 | `reducedMotion` | MENOS MOVIMENTO | Settings |
@@ -379,16 +390,18 @@ The whole game is in Brazilian Portuguese. All strings live in one module (`src/
 | `credits` | ARTE: PIXEL ADVENTURE POR PIXEL FROG | Settings footer |
 | `paused` | PAUSADO | Auto-pause overlay |
 | Character names | BIA, BIEL, ADAIBAS, MARQUINHO | Carousel |
-| `singlePlayer` / `multiplayer` | UM JOGADOR / MULTIJOGADOR | Title menu |
+| `singlePlayer` / `multiplayer` / `teamsMode` | UM JOGADOR / MULTIJOGADOR / TIME X TIME | Title menu (`teamsMode` is also the team rooms' menu title) |
+| `teams.*` | VERMELHO, AZUL, VENCEU!, EMPATE!, PRECISA DE 1 EM CADA TIME, TROCAR | Team rooms: lobby and results |
 | `yourName`, `createRoom`, `roomCode`, `join` | SEU NOME, CRIAR SALA, CÓDIGO DA SALA, ENTRAR | Multiplayer menu |
 | `connecting` | CONECTANDO... | Multiplayer menu |
 | `room`, `invite`, `copied` | SALA, CONVIDAR, COPIADO! | Lobby |
-| `mode`, `modes.*` | MODO, NORMAL, VAQUINHA | Multiplayer menu |
-| `vaquinha.*` | VIDAS COMPARTILHADAS, NOME UTILIZOU UMA VIDA DA VAQUINHA!, NOME ESTÁ FORA!, VOCÊ ESTÁ FORA!, ÚLTIMA VIDA!, VAQUINHA VAZIA!, CONTRIBUIDOR, GASTÃO, TODOS GASTARAM IGUAL | Vaquinha race and results |
+| `mode`, `modes.*` | MODO, NORMAL, VAQUINHA | Lobby (mode row) |
+| `vaquinha.*` | NOME UTILIZOU UMA VIDA DA VAQUINHA!, NOME ESTÁ FORA!, VOCÊ ESTÁ FORA!, ÚLTIMA VIDA!, VAQUINHA VAZIA!, CONTRIBUIDOR, GASTÃO, TODOS GASTARAM IGUAL | Vaquinha race and results |
 | `ready`, `start`, `kick`, `chatHint` | PRONTO, INICIAR, REMOVER, ESCREVA AQUI | Lobby |
 | `needPlayers`, `waitingReady`, `waitingHost` | PRECISA DE 2 JOGADORES, AGUARDANDO TODOS PRONTOS, AGUARDANDO O ANFITRIÃO | Lobby status |
 | `go` | JÁ! | Countdown |
-| `results`, `playAgain`, `playAgainAsk`, `startsIn`, `waitingOther` | RESULTADO, JOGAR DE NOVO, JOGAR DE NOVO?, COMEÇA EM, AGUARDANDO OUTRO JOGADOR | Results |
+| `results`, `backToRoom` | RESULTADO, VOLTAR À SALA | Results |
+| `inviteText` | Bora jogar EH POMBA! comigo? Entra na sala CODE: link | Lobby invite (WhatsApp, share, clipboard) |
 | `watching`, `nextRound`, `joined` | ASSISTINDO, VOCÊ JOGA NA PRÓXIMA, ENTROU | Race (watching, late joiners) |
 | `errNeedName`, `errNeedCode` | DIGITE SEU NOME, DIGITE O CÓDIGO | Multiplayer menu |
 | `errors.*` | SALA NÃO ENCONTRADA, SALA CHEIA (MÁX. 10), PARTIDA EM ANDAMENTO, VOCÊ FOI REMOVIDO DA SALA, NOME INVÁLIDO, CONEXÃO PERDIDA, NÃO FOI POSSÍVEL CRIAR A SALA | Multiplayer menu |
@@ -480,7 +493,7 @@ Plain nearest-neighbour downscaling of the large art loses the face, so the fram
 ### 10.4 Audio
 **Done:** `src/audio/sound.js`. Everything (music and SFX) is synthesized live with the Web Audio API, so there are **no audio files**, nothing to license and nothing to download. It is all original. **Nothing resembles Flappy Bird's wing flap, "point" ding or "hit/die" sounds.** Preview every sound with `tools/audio-lab.html` (serve the repo over HTTP, e.g. `python -m http.server`).
 
-API: `createSound()` → `unlock()` (call it inside the first tap), `play(name, opts)`, `startMusic()`, `stopMusic()`, `duck(level, seconds)`, `setMusicEnabled()`, `setSfxEnabled()`, `suspend()` / `resume()`. For `point`, pass `{ streak: floor((score % 25) / 5) }` to get the rising pitch in §8.2.
+API: `createSound()` → `unlock()` (call it inside the first tap), `play(name, opts)`, `startMusic()`, `stopMusic()`, `duck(level, seconds)`, `setMusicEnabled()`, `setSfxEnabled()`, `setVolume(0..1)` (the volume setting, on the master gain), `setVoiceActive(on)` (mic live: the music drops to 20 % so voices carry, and the iOS session below), `suspend()` / `resume()`. For `point`, pass `{ streak: floor((score % 25) / 5) }` to get the rising pitch in §8.2.
 
 Mix (checked by rendering offline): music at about −24 dB RMS sits under the SFX (about −20 to −26 dB). The worst case (music + 4 hops/s + crash + fall) peaks at 0.84 with no clipping, behind a limiter on the master bus. The music scheduler only creates notes 120 ms ahead, and it renders about 21× faster than real time.
 
@@ -594,8 +607,7 @@ No `new` in `step()` or the render loop after boot. Vectors are preallocated scr
   "assistBest": 0,
   "selectedCharacter": "biel",
   "playerName": "ANA",
-  "mpMode": "normal",
-  "settings": { "music": true, "sfx": true, "haptics": true, "reducedMotion": null, "assist": false, "hazardOutline": false },
+  "settings": { "music": true, "sfx": true, "haptics": true, "reducedMotion": null, "assist": false, "hazardOutline": false, "muted": false, "volume": 10 },
   "stats": { "runs": 128, "hops": 9312, "zeroRunsInARow": 0 }
 }
 ```
@@ -637,10 +649,12 @@ These rules have held since the MVP, and multiplayer rooms are built on them:
 **Rooms (implemented):**
 - **Server:** a Cloudflare Worker (`server/src/index.ts`) with one Durable Object per room code (`idFromName(code)`). `POST /rooms` makes a 5-character code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` and marks it created; `GET /rooms/:code` upgrades to a WebSocket. All rules live in the pure `RoomCore` class (`server/src/roomCore.ts`, unit-tested in `tests/room.test.ts`); room state is in memory and lasts as long as its sockets.
 - **Rules:** at most 10 players; joining in any phase (mid-race joiners watch and play the next round); names 1–10 characters (filtered by `src/net/text.ts`, shared with the client); the first player is host and the oldest remaining one takes over; `start` only from the host with everyone ready and ≥ 2 players; kick bans that `clientId` from the room; chat ≤ 80 characters, ≤ 2 per second, last 30 kept and replayed to joiners. Messages are typed JSON (`src/net/protocol.ts`).
-- **Race:** on `start` the server picks the seed and `startAt = now + 500 ms + 3 s` (countdown). Clients estimate the server clock offset from pings (the lowest round trip wins, `src/net/clock.ts`) and step their own world up to `floor((serverNow − startAt) / TICK_MS)`, at most 300 ticks a frame (`src/mp/race.ts`). They send state every 4 ticks (15 Hz, with the score); the server relays it in batches every 66 ms. After death a client spectates with `spectateStep` (course only), `REMOTE_DELAY_TICKS` behind the clock so the course lines up with the watched player. A player is dead on `died`, on disconnect, on reconnecting mid-race, or after 5 s of silence. When nobody is alive the server ranks by death tick (last = 1st, same tick = same place), sends `results` and moves the room to the `results` phase with every vote cleared.
-- **Joining mid-race:** the `welcome` carries the race (`seed`, `startAt`, racers); the client waits for its first clock sample (≤ 2 s), then watches it from the current tick (catching up 300 ticks a frame). `PlayerInfo.racing` is false for players not in the current race. A `welcome` in the results phase carries the ranking.
-- **Play again:** in the `results` phase `ready` is the play-again vote. The first vote sets `againAt = now + 10 s` (in the room info, for the client countdown; cleared when the votes go back to 0). The next race starts when ≥ 2 voted and either everyone in the room voted or `againAt` has passed (checked on every vote, leave and 66 ms flush). Only the voters race; the rest watch with `racing: false`. The lobby (host start, kick) is only used before the first race. `character` is accepted in the lobby and the results phase (for the next race), never during a race.
-- **Vaquinha mode:** `POST /rooms?mode=vaquinha` creates the room in that mode (stored by the Durable Object; `RoomInfo.mode`). The pool starts at the number of racers (`RaceStart.pool`, `RoomInfo.pool` while racing). A player's death sends `died { tick, score, n }`, `n` being their death count in this race (so a repeat isn't counted twice); `state` with `alive: false` alone never kills in Vaquinha. If the pool has a life, the server takes it, adds 1 to that player's `lives` and broadcasts `life { id, name, pool, used, respawn: true }`; otherwise `life { …, respawn: false }` and the player is out. The client freezes its world while waiting and respawns `RESPAWN_TICKS` (3 s) after the death with `respawn(world, INVULN_TICKS)` (`src/sim/world.ts`: same tick, `safeY`, `invulnUntil`). It then runs `lag` ticks behind the clock and reports `lag` in every state (also while waiting, so the 5 s silence rule doesn't fire). Others draw a remote at x offset `scrollAt(clock − lag) − scrollAt(myTick)` (the course scroll is a pure function of the tick). Watching a player further back rebuilds the spectate world and fast-forwards. The race ends when everyone is out; ranking (`rankVaquinha`): score, then fewer lives used, then later elimination; places by score only. `RankEntry.lives` carries the lives used.
+- **Race:** on `start` the server picks the seed and `startAt = now + 500 ms + 3 s` (countdown). Clients estimate the server clock offset from pings (the lowest round trip wins, `src/net/clock.ts`) and step their own world up to `floor((serverNow − startAt) / TICK_MS)`, at most 300 ticks a frame (`src/mp/race.ts`). They send state every 4 ticks (15 Hz, with the score); the server relays it in batches every 66 ms. After death a client spectates with `spectateStep` (course only), `REMOTE_DELAY_TICKS` behind the clock so the course lines up with the watched player. A player is dead on `died`, on disconnect, on reconnecting mid-race, or after 5 s of silence. When nobody is alive the server ranks by death tick (last = 1st, same tick = same place) and sends `results { ranking, mode }` (see "After a race").
+- **Joining mid-race:** the `welcome` carries the race (`seed`, `startAt`, racers); the client waits for its first clock sample (≤ 2 s), then watches it from the current tick (catching up 300 ticks a frame). `PlayerInfo.racing` is false for players not in the current race.
+- **After a race:** the server sends `results` and puts the room straight back in the `lobby` phase with everyone not ready (phases are only `lobby` and `racing`). Clients show the results, then return to the lobby, where the host starts the next race as before. `character` and `mode` are accepted in the lobby, never during a race.
+- **Modes:** a room starts in Normal (`POST /rooms?mode=` can set the starting mode; the client doesn't use it). The host sends `mode { mode }` in the lobby (never mid-race) and the room info carries it (`RoomInfo.mode`); the next `start` uses it.
+- **Vaquinha mode:** The pool starts at the number of racers (`RaceStart.pool`, `RoomInfo.pool` while racing). A player's death sends `died { tick, score, n }`, `n` being their death count in this race (so a repeat isn't counted twice); `state` with `alive: false` alone never kills in Vaquinha. If the pool has a life, the server takes it, adds 1 to that player's `lives` and broadcasts `life { id, name, pool, used, respawn: true }`; otherwise `life { …, respawn: false }` and the player is out. The client freezes its world while waiting and respawns `RESPAWN_TICKS` (3 s) after the death with `respawn(world, INVULN_TICKS)` (`src/sim/world.ts`: same tick, `safeY`, `invulnUntil`). It then runs `lag` ticks behind the clock and reports `lag` in every state (also while waiting, so the 5 s silence rule doesn't fire). Others draw a remote at x offset `scrollAt(clock − lag) − scrollAt(myTick)` (the course scroll is a pure function of the tick). Watching a player further back rebuilds the spectate world and fast-forwards. The race ends when everyone is out; ranking (`rankVaquinha`): score, then fewer lives used, then later elimination; places by score only. `RankEntry.lives` carries the lives used.
+- **Team rooms (TIME X TIME):** a room kind fixed at creation: `POST /rooms?teams=1` stores `teams: true` next to the mode, and `RoomInfo.teams` carries it. Every `PlayerInfo` then has a `team` (`'red' | 'blue'`): a joiner goes to the smaller team (red on a tie), and in the lobby `team { team }` switches yourself, `team { team, id }` (host only) moves player `id`. `start` also needs a player on each team (any split, 10 players at most). Racers keep their team for the race. The results add `teams: { red, blue }`, each team's points (the sum of its racers' scores, players who left included), and every `RankEntry` has its `team`; the higher total wins, equal totals are a tie (`teamWinner`). Vaquinha: one pool per team, the number of its racers (`RaceStart.pools`, `RoomInfo.pools` while racing); a death takes a life from the racer's own team pool, and `life` adds `team`, its `pool` being that team's. A team whose pool is empty loses its players one by one while the other team keeps respawning; the race still ends when everyone is out.
 - **Voice chat:** WebRTC audio (`src/net/voice.ts`), a full mesh between the room's players, signalled through the room socket: `rtc` `{ to, data }` is relayed to that one player as `{ from, data }` (an offer/answer SDP or an ICE candidate, ≤ 16,000 characters, ≤ 300 per 10 s per player). `mic { on }` sets `PlayerInfo.mic` (cleared on rejoin). Two players connect once either has the mic on and stay connected until one leaves. The lower player number offers with one `sendrecv` audio transceiver, so there's no glare and no renegotiation: the mic goes in and out with `replaceTrack`. Muting **stops** the mic track, so the system mic indicator goes off. The first unmute calls `getUserMedia` (echo cancellation, noise suppression, auto gain) from the tap; the browser asks for permission, and on first use the phone also asks for the browser app's OS permission. Denied → "PERMITA O MICROFONE NAS CONFIGURAÇÕES"; no mic or no WebRTC → "MICROFONE INDISPONÍVEL". The mic turns off when the page is hidden. Voices play through hidden `<audio>` elements, follow the master mute (not the music/SFX toggles), and are resumed on every tap for iOS autoplay. While the mic is live, iOS uses the `play-and-record` audio session (§10.4); it is set in the tap *before* `getUserMedia`, because iOS refuses capture in the `playback` session. A request that fails for a reason other than permission is retried once with plain `{ audio: true }`; with `?debug` the error name shows after "MICROFONE INDISPONÍVEL". **STUN only** (`stun.l.google.com`), no TURN relay: two players both behind strict carrier NAT (common on 4G/5G) can't hear each other; Wi-Fi usually works. A TURN entry in `VOICE_ICE` would fix it.
 - **Client URL:** `VITE_MP_URL` (`.env.development`: `http://localhost:8787` from `npm run server:dev`; `.env.production`: the deployed workers.dev URL). The service worker only caches same-origin GETs, so the room server is never cached.
 ---

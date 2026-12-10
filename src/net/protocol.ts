@@ -8,8 +8,6 @@ export const MAX_PLAYERS = 10;
 export const MIN_PLAYERS_TO_START = 2;
 /** The pre-race countdown (3 → 1). */
 export const COUNTDOWN_MS = 3000;
-/** On the results screen: after the first play-again vote, the race starts with the voters after this long. */
-export const AGAIN_WAIT_MS = 10_000;
 /** Extra time so the start message reaches everyone before the countdown begins. */
 export const START_MARGIN_MS = 500;
 /** A racer that sends nothing for this long counts as dead. */
@@ -26,10 +24,10 @@ export const RTC_WINDOW_MS = 10_000;
 /** The largest signal relayed (JSON length). */
 export const RTC_MAX = 16_000;
 
-export type Phase = 'lobby' | 'racing' | 'results';
+export type Phase = 'lobby' | 'racing';
 
 /**
- * Room mode, chosen when the room is created. 'normal': one life each, last to die wins.
+ * Room mode, picked by the host in the lobby (for the next race). 'normal': one life each, last to die wins.
  * 'vaquinha': a shared pool of lives (one per racer); a death takes one and the player comes
  * back where they died; with the pool empty a death eliminates; most points wins.
  */
@@ -39,11 +37,31 @@ export function isMode(m: unknown): m is Mode {
   return m === 'normal' || m === 'vaquinha';
 }
 
+/**
+ * Team rooms (TIME X TIME, a room kind fixed when the room is created): every player is on the
+ * red or the blue team, the team scores add up and the higher total wins. In Vaquinha each team
+ * has its own pool of lives (one per racer of that team).
+ */
+export type Team = 'red' | 'blue';
+export const TEAMS: readonly Team[] = ['red', 'blue'];
+export function isTeam(t: unknown): t is Team {
+  return t === 'red' || t === 'blue';
+}
+export function otherTeam(t: Team): Team {
+  return t === 'red' ? 'blue' : 'red';
+}
+/** Points (or lives) per team. */
+export type TeamCounts = Record<Team, number>;
+/** The team with more points, or null on a tie. */
+export function teamWinner(t: TeamCounts): Team | null {
+  return t.red === t.blue ? null : t.red > t.blue ? 'red' : 'blue';
+}
+
 export interface PlayerInfo {
   id: string;
   name: string;
   characterId: string;
-  /** In the lobby: ready. On the results screen: voted to play again. */
+  /** In the lobby: ready for the next race. */
   ready: boolean;
   host: boolean;
   /** During a race: still in it (Vaquinha: not eliminated; a player waiting to respawn counts). */
@@ -52,6 +70,8 @@ export interface PlayerInfo {
   racing: boolean;
   /** Voice chat: the microphone is live. */
   mic: boolean;
+  /** Team rooms only. */
+  team?: Team;
 }
 
 /** One WebRTC signalling message for voice chat, relayed as-is between two players. */
@@ -62,12 +82,14 @@ export type RtcSignal =
 export interface RoomInfo {
   code: string;
   mode: Mode;
+  /** A team room (TIME X TIME). */
+  teams: boolean;
   phase: Phase;
   /** Vaquinha, during a race: lives left in the shared pool (else null). */
   pool: number | null;
+  /** Team rooms in Vaquinha, during a race: lives left in each team's pool (else null). */
+  pools: TeamCounts | null;
   players: PlayerInfo[];
-  /** On the results screen: server time when the play-again wait ends (first vote + AGAIN_WAIT_MS). */
-  againAt: number | null;
 }
 
 export interface ChatMsg {
@@ -96,6 +118,10 @@ export interface RaceStart {
   mode: Mode;
   /** Vaquinha: lives in the pool at the start (one per racer). */
   pool: number;
+  /** A team room. */
+  teams?: boolean;
+  /** Team rooms in Vaquinha: lives in each team's pool (one per racer of the team). */
+  pools?: TeamCounts | null;
 }
 
 export interface RankEntry {
@@ -107,6 +133,15 @@ export interface RankEntry {
   characterId: string;
   /** Vaquinha: lives this player took from the pool. */
   lives?: number;
+  /** Team rooms. */
+  team?: Team;
+}
+
+export interface Results {
+  ranking: RankEntry[];
+  mode: Mode;
+  /** Team rooms: each team's total points. */
+  teams?: TeamCounts;
 }
 
 export type ErrorCode = 'NOT_FOUND' | 'FULL' | 'IN_PROGRESS' | 'KICKED' | 'BAD_NAME' | 'BAD_MESSAGE';
@@ -117,6 +152,10 @@ export type ClientMsg =
   | { t: 'ready'; ready: boolean }
   | { t: 'chat'; text: string }
   | { t: 'kick'; id: string }
+  /** Host only, between races. */
+  | { t: 'mode'; mode: Mode }
+  /** Team rooms, between races: join `team` (or, host only, move player `id` there). */
+  | { t: 'team'; team: Team; id?: string }
   | { t: 'start' }
   | { t: 'state'; tick: number; y: number; vy: number; alive: boolean; score: number; lag?: number }
   /** `n`: this player's death count in the race (Vaquinha: a repeat of the same death is ignored). */
@@ -126,17 +165,20 @@ export type ClientMsg =
   | { t: 'rtc'; to: string; data: RtcSignal };
 
 export type ServerMsg =
-  | { t: 'welcome'; you: string; room: RoomInfo; chat: ChatMsg[]; race?: RaceStart; ranking?: RankEntry[] }
+  | { t: 'welcome'; you: string; room: RoomInfo; chat: ChatMsg[]; race?: RaceStart }
   | { t: 'room'; room: RoomInfo }
   | { t: 'chat'; msg: ChatMsg }
   | ({ t: 'start' } & RaceStart)
   | { t: 'states'; list: RemoteState[] }
-  | { t: 'results'; ranking: RankEntry[] }
+  | ({ t: 'results' } & Results)
   | { t: 'error'; code: ErrorCode }
   | { t: 'pong'; t0: number; now: number }
   | { t: 'rtc'; from: string; data: RtcSignal }
-  /** Vaquinha: a racer died. `respawn`: took a life from the pool (`used` so far); else eliminated. */
-  | { t: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean };
+  /**
+   * Vaquinha: a racer died. `respawn`: took a life from the pool (`used` so far); else eliminated.
+   * Team rooms: `team` is the racer's team and `pool` that team's pool.
+   */
+  | { t: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean; team?: Team };
 
 /** WebSocket close code the server uses after an error message (4000–4999 are app codes). */
 export const CLOSE_ERROR = 4000;
@@ -163,6 +205,10 @@ export function parseClientMsg(raw: unknown): ClientMsg | null {
       return str(m.text, 400) ? m : null;
     case 'kick':
       return str(m.id, 32) ? m : null;
+    case 'mode':
+      return isMode(m.mode) ? m : null;
+    case 'team':
+      return isTeam(m.team) && (m.id === undefined || str(m.id, 32)) ? m : null;
     case 'start':
       return m;
     case 'state':

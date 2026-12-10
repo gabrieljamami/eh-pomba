@@ -15,10 +15,10 @@ import { BitmapFont } from './render/font';
 import type { Draw2D } from './render/sprites';
 import type { Layout, Stage } from './render/stage';
 import {
-  BackgroundView, CourseView, fullscreenRect, Hud, L, loadCharacterArt, NamesBar, Particles, PlayerView,
+  BackgroundView, CourseView, fullscreenRect, Hud, L, loadCharacterArt, NamesBar, Particles, PlayerView, rgb, TEAM_COLOR,
   BODY_DY, FEET_DY, texelPx, type CharacterArt, type ViewCtx,
 } from './render/views';
-import type { SaveStore } from './save';
+import { VOLUME_STEPS, type SaveStore } from './save';
 import type { InputLog } from './sim/replay';
 import { createAutopilot } from './sim/bot';
 import { randomSeed } from './sim/rng';
@@ -27,7 +27,7 @@ import { Ui, type SettingKey } from './ui/ui';
 import { MpRace, REMOTE_DELAY_TICKS } from './mp/race';
 import { MpSession, type SessionEvent } from './mp/session';
 import type { CloseReason } from './net/client';
-import { COUNTDOWN_MS, type Mode, type PlayerInfo, type RankEntry } from './net/protocol';
+import { COUNTDOWN_MS, teamWinner, type Mode, type PlayerInfo, type RankEntry, type Results, type Team, type TeamCounts } from './net/protocol';
 import { cleanCode, cleanName, isCode } from './net/text';
 import { pt } from './strings';
 import { LOBBY_CHAR_FEET, MpUi, RESULTS_CHAR_FEET, type LobbyData, type ResultsData, type RevealState } from './ui/mp';
@@ -116,19 +116,19 @@ export class Game {
   private menuError: string | null = null;
   private menuBusy = false;
   private menuCode = '';
+  /** The room menu creates team rooms (opened from TIME X TIME). */
+  private menuTeams = false;
   private lastSentTick = -1;
   private countdownShown = 0;
   private goMs = Infinity;
   private deadMs = 0;
-  private pendingResults: RankEntry[] | null = null;
+  private pendingResults: Results | null = null;
   /** Time since the results arrived during the race. */
   private resultsMs = 0;
-  /** Results screen: the ranking shown, the winners' views and the reveal so far. */
-  private ranking: RankEntry[] = [];
+  /** Results screen: the results shown, the winners' views and the reveal so far. */
+  private results: Results = { ranking: [], mode: 'normal' };
   private winnerViews: PlayerView[] = [];
-  private reveal: RevealState = { rows: 0, winner: false, vote: false };
-  /** Results screen: added to stateMs (skips the reveal for players who join on this screen). */
-  private revealOffset = 0;
+  private reveal: RevealState = { rows: 0, winner: false };
   private confettiMs = 0;
   /** Room player ids seen so far, to announce players joining mid-race. */
   private knownIds = new Set<string>();
@@ -168,10 +168,18 @@ export class Game {
       closeSettings: () => this.closeSettings(),
       toggleMute: () => this.toggleMute(),
       toggleSetting: (k) => this.toggleSetting(k),
+      stepVolume: (delta) => {
+        const s = this.save.data.settings;
+        s.volume = Math.max(0, Math.min(VOLUME_STEPS, s.volume + delta));
+        this.save.write();
+        this.applyAudioSettings();
+        this.showSettingsUi();
+      },
       restart: () => this.toReady(),
       home: () => this.toTitle(),
       resume: () => this.startCountdown(),
-      multiplayer: () => this.toMpMenu(),
+      multiplayer: () => this.toMpMenu(null, false),
+      teams: () => this.toMpMenu(null, true),
       uiTap: () => this.sound.play('ui_tap'),
     });
     this.names = new NamesBar(this.font);
@@ -187,15 +195,13 @@ export class Game {
       kick: (id) => this.session?.kick(id),
       chat: (text) => this.session?.sendChat(text),
       share: () => this.shareRoom(),
-      playAgain: () => this.session?.setReady(!(this.session.me?.ready ?? false)),
+      whatsapp: () => this.whatsappRoom(),
+      toRoom: () => this.toLobby(),
       watchPrev: () => this.watch(-1),
       watchNext: () => this.watch(1),
       toggleMic: () => this.toggleMic(),
-      setMode: (mode) => {
-        this.save.data.mpMode = mode;
-        this.save.write();
-        this.mpUi.setMenuMode(mode);
-      },
+      setMode: (mode) => this.session?.setMode(mode),
+      setTeam: (team, id) => this.session?.setTeam(team, id),
     });
     stage.onResize((l) => this.onLayout(l));
     this.applyAudioSettings();
@@ -205,7 +211,7 @@ export class Game {
     const code = cleanCode(params.get('sala') ?? '');
     if (isCode(code)) {
       this.menuCode = code;
-      this.toMpMenu();
+      this.toMpMenu(null, false);
     }
   }
 
@@ -300,11 +306,7 @@ export class Game {
     if (this.state === 'lobby') {
       this.session?.setCharacter(this.character.id);
       if (this.session) this.mpUi.updateLobby(this.lobbyData());
-    } else if (this.state === 'podium') {
-      // For the next race (the server takes it on the results screen too).
-      this.session?.setCharacter(this.character.id);
-      this.mpUi.updateResults(this.resultsData(performance.now()));
-    } else this.showTitleUi();
+    } else if (this.state === 'title') this.showTitleUi();
   }
 
   private openSettings(): void {
@@ -316,7 +318,7 @@ export class Game {
     const s = this.save.data.settings;
     this.ui.showSettings({
       music: s.music, sfx: s.sfx, haptics: s.haptics, showHaptics: 'vibrate' in navigator,
-      reducedMotion: this.reducedMotion, assist: s.assist, hazardOutline: s.hazardOutline,
+      reducedMotion: this.reducedMotion, assist: s.assist, hazardOutline: s.hazardOutline, volume: s.volume,
     });
   }
 
@@ -349,6 +351,7 @@ export class Game {
     if (!this.sound.context) return; // audio settings are applied again on unlock
     this.sound.setMusicEnabled(s.music && !s.muted);
     this.sound.setSfxEnabled(s.sfx && !s.muted);
+    this.sound.setVolume(s.volume / VOLUME_STEPS);
     this.session?.setVoiceMuted(s.muted);
   }
 
@@ -492,7 +495,9 @@ export class Game {
   // Multiplayer (GDD §11.8): room menu, lobby, countdown, race, podium
   // -------------------------------------------------------------------------
 
-  private toMpMenu(error: string | null = null): void {
+  /** `teams`: CRIAR SALA makes a team room (TIME X TIME); joining by code goes to any room. */
+  private toMpMenu(error: string | null = null, teams = this.menuTeams): void {
+    this.menuTeams = teams;
     this.set('mpMenu');
     this.ui.hideTitle();
     this.ui.hideSettings();
@@ -506,7 +511,7 @@ export class Game {
   }
 
   private showMpMenuUi(): void {
-    this.mpUi.showMenu({ name: this.save.data.playerName, code: this.menuCode, busy: this.menuBusy, error: this.menuError, mode: this.save.data.mpMode });
+    this.mpUi.showMenu({ name: this.save.data.playerName, code: this.menuCode, busy: this.menuBusy, error: this.menuError, teams: this.menuTeams });
   }
 
   private setMenuStatus(busy: boolean, error: string | null): void {
@@ -531,7 +536,7 @@ export class Game {
     const name = this.takeName(rawName);
     if (!name || this.menuBusy) return;
     this.setMenuStatus(true, null);
-    MpSession.create(name, this.character.id, this.save.data.mpMode).then(
+    MpSession.create(name, this.character.id, this.menuTeams).then(
       (s) => this.attach(s),
       () => this.setMenuStatus(false, pt.errors.CREATE),
     );
@@ -585,7 +590,7 @@ export class Game {
     const on = this.session?.micOn ?? false;
     this.sound.setVoiceActive(on);
     if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
-    else if (this.state === 'podium') this.mpUi.updateResults(this.resultsData(performance.now()));
+    else if (this.state === 'podium') this.mpUi.updateResults(this.resultsData());
   }
 
   private leaveRoom(): void {
@@ -603,34 +608,32 @@ export class Game {
         this.menuCode = s.code;
         this.knownIds = new Set(s.room?.players.map((p) => p.id) ?? []);
         // Mid-race the session delivers the race as a 'start' once its clock is synced (the
-        // menu shows CONECTANDO... until then); on the results screen you can vote at once.
-        if (s.room?.phase === 'results') this.toPodium(true);
-        else if (s.room?.phase !== 'racing') this.toLobby();
+        // menu shows CONECTANDO... until then).
+        if (s.room?.phase !== 'racing') this.toLobby();
         break;
       case 'room':
         if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
-        else if (this.state === 'podium') this.mpUi.updateResults(this.resultsData(performance.now()));
+        else if (this.state === 'podium') this.mpUi.updateResults(this.resultsData());
         if (this.race && s.room) this.race.setRoom(s.room.players);
         this.announceJoins();
         break;
       case 'chat':
         if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
-        else if (this.state === 'podium') this.mpUi.updateResultsChat(s.chat, s.myId);
         break;
       case 'start':
-        this.toMpCountdown(e.seed, e.startAtLocal, e.racers, e.mode, e.pool);
+        this.toMpCountdown(e.seed, e.startAtLocal, e.racers, e.mode, e.pool, e.teams, e.pools);
         break;
       case 'life':
-        this.onLife(e.id, e.name, e.pool, e.used, e.respawn);
+        this.onLife(e.id, e.name, e.pool, e.used, e.respawn, e.team);
         break;
       case 'states':
         this.race?.addStates(e.list);
         break;
       case 'results':
-        this.pendingResults = e.ranking;
+        this.pendingResults = e.results;
         this.resultsMs = 0;
         // Not in a race (e.g. still connecting): show them now.
-        if (this.state !== 'mpRacing' && this.state !== 'mpCountdown') this.toPodium(true);
+        if (this.state !== 'mpRacing' && this.state !== 'mpCountdown') this.toPodium();
         break;
       case 'mic':
         this.afterMic();
@@ -659,6 +662,8 @@ export class Game {
       myCharacter: this.character.id,
       micOn: s.micOn,
       mode: s.mode,
+      teams: s.teams,
+      teamsFilled: s.teamsFilled,
     };
   }
 
@@ -678,21 +683,39 @@ export class Game {
     if (this.session.me && this.session.me.characterId !== this.character.id) this.session.setCharacter(this.character.id);
   }
 
-  private shareRoom(): void {
+  /** The invite message with the room's ?sala= link, or null outside a room. */
+  private inviteText(): string | null {
     const code = this.session?.code;
-    if (!code) return;
-    const url = `${location.origin}${location.pathname}?sala=${code}`;
-    const text = `${pt.title} ${pt.room} ${code}`;
+    if (!code) return null;
+    return pt.inviteText(code, `${location.origin}${location.pathname}?sala=${code}`);
+  }
+
+  /**
+   * The share sheet. The link goes inside the text, as one item: WhatsApp's iOS share
+   * extension can drop a share that has both text and a separate url.
+   */
+  private shareRoom(): void {
+    const text = this.inviteText();
+    if (!text) return;
     if (navigator.share) {
-      navigator.share({ title: pt.title, text, url }).catch(() => {});
+      navigator.share({ text }).catch(() => {});
     } else {
-      navigator.clipboard?.writeText(`${text} ${url}`).then(() => this.mpUi.showCopied(), () => {});
+      navigator.clipboard?.writeText(text).then(() => this.mpUi.showCopied(), () => {});
     }
   }
 
-  private toMpCountdown(seed: number, startAtLocal: number, racers: PlayerInfo[], mode: Mode, pool: number): void {
+  /** WhatsApp with the invite typed in: its wa.me link opens the app (or WhatsApp Web), in a new tab so the room stays open. */
+  private whatsappRoom(): void {
+    const text = this.inviteText();
+    if (!text) return;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  }
+
+  private toMpCountdown(
+    seed: number, startAtLocal: number, racers: PlayerInfo[], mode: Mode, pool: number, teams: boolean, pools: TeamCounts | null,
+  ): void {
     const s = this.session!;
-    this.race = new MpRace(seed, startAtLocal, racers, s.myId, mode, pool);
+    this.race = new MpRace(seed, startAtLocal, racers, s.myId, mode, pool, teams, pools);
     this.world = this.race.world;
     this.remoteViews.clear();
     for (const r of racers) {
@@ -792,7 +815,7 @@ export class Game {
     // and a moment after the end when watching so the last death is seen.
     if (this.pendingResults) {
       this.resultsMs += dt;
-      if ((w.alive || this.deadMs >= CRASH_MS) && (!watching || this.resultsMs >= RESULTS_AFTER_WATCH_MS)) this.toPodium(false);
+      if ((w.alive || this.deadMs >= CRASH_MS) && (!watching || this.resultsMs >= RESULTS_AFTER_WATCH_MS)) this.toPodium();
     }
   }
 
@@ -813,18 +836,23 @@ export class Game {
     this.deadMs = 0;
   }
 
-  /** Vaquinha: the server's answer to a death (anyone's): the pool, a message, maybe a respawn. */
-  private onLife(id: string, name: string, pool: number, used: number, granted: boolean): void {
+  /**
+   * Vaquinha: the server's answer to a death (anyone's): the pool, a message, maybe a respawn.
+   * Team rooms: `team` is the racer's team, and `pool` that team's pool.
+   */
+  private onLife(id: string, name: string, pool: number, used: number, granted: boolean, team?: Team): void {
     const race = this.race;
     if (!race || !race.vaquinha) return;
     const before = race.pool;
-    const mine = race.onLife(id, pool, used, granted, performance.now());
+    const mine = race.onLife(id, pool, used, granted, performance.now(), team);
+    // Team rooms: the counter (and its warning tap) is the own team's pool only.
+    const counted = !race.teams || (team ?? race.teamOf(id)) === race.viewTeam;
     // Under the names bar and the pool counter (with its warning line).
     const y = this.hudTop() + NamesBar.height(race.names().length) + 46;
     if (granted) {
       this.mpUi.toast(pt.vaquinha.used(mine ? pt.you : name), y, 2500);
       this.mpUi.bumpPool();
-      if (pool < before && pool <= 1) this.sound.play('ui_tap');
+      if (counted && pool < before && pool <= 1) this.sound.play('ui_tap');
     } else {
       this.mpUi.toast(mine ? pt.vaquinha.youreOut : pt.vaquinha.out(name), y, 2500);
     }
@@ -875,101 +903,107 @@ export class Game {
 
   /**
    * The results screen: chart rows from the last place up (one a second), then the winner
-   * celebrating for CELEBRATE_MS, then the play-again vote. `revealed` skips to the vote.
+   * celebrating for CELEBRATE_MS, then back to the room's lobby (VOLTAR À SALA goes sooner).
    */
-  private toPodium(revealed: boolean): void {
+  private toPodium(): void {
     this.set('podium');
     this.mpUi.hideAll();
-    this.ranking = this.pendingResults ?? this.session?.ranking ?? [];
+    this.results = this.pendingResults ?? { ranking: [], mode: 'normal' };
     this.pendingResults = null;
     this.race = null;
     this.remoteViews.clear();
-    this.player.hidden = true; // shown at the top once the vote shows
+    this.player.hidden = true;
     this.player.setCharacter(this.art);
     this.player.setMode('idle');
     this.particles.clear();
     this.world = createWorld({ seed: 1, assist: false, easyStart: false });
-    this.winnerViews = this.ranking.filter((r) => r.place === 1).slice(0, 3).map((r) => {
+    this.winnerViews = this.winners().slice(0, 3).map((r) => {
       const v = new PlayerView();
       v.setCharacter(this.arts.get(r.characterId) ?? this.art);
       v.setMode('idle');
       return v;
     });
-    this.revealOffset = revealed ? this.revealTimes().vote : 0;
-    this.reveal = this.revealAt(this.revealOffset);
+    this.reveal = this.revealAt(0);
     this.confettiMs = 0;
     this.showPodiumUi();
   }
 
-  /** When the winner shows and when the vote shows (ms on the results screen). */
-  private revealTimes(): { winner: number; vote: number } {
+  private get ranking(): RankEntry[] {
+    return this.results.ranking;
+  }
+
+  /**
+   * Who celebrates on the results screen: the first place(s); team rooms: the best player(s) of
+   * the winning team (a tie: the first place(s)).
+   */
+  private winners(): RankEntry[] {
+    const r = this.results;
+    const t = r.teams ? teamWinner(r.teams) : null;
+    if (!t) return r.ranking.filter((e) => e.place === 1);
+    const team = r.ranking.filter((e) => e.team === t);
+    const best = Math.max(...team.map((e) => e.score));
+    return team.filter((e) => e.score === best);
+  }
+
+  /** The own player won: the first place, or (team rooms) on the winning team. */
+  private iWon(): boolean {
+    const me = this.session?.myId;
+    const t = this.results.teams ? teamWinner(this.results.teams) : null;
+    if (t) return this.ranking.some((e) => e.id === me && e.team === t);
+    return this.ranking.some((e) => e.place === 1 && e.id === me);
+  }
+
+  /** When the winner shows and when the screen goes back to the room (ms on the results screen). */
+  private revealTimes(): { winner: number; done: number } {
     const losers = this.ranking.filter((r) => r.place > 1).length;
     const winner = REVEAL_START_MS + losers * REVEAL_STEP_MS;
-    return { winner, vote: winner + CELEBRATE_MS };
+    return { winner, done: winner + CELEBRATE_MS };
   }
 
   private revealAt(t: number): RevealState {
     const n = this.ranking.length;
-    const { winner, vote } = this.revealTimes();
+    const { winner } = this.revealTimes();
     const rows = t >= winner ? n : t < REVEAL_START_MS ? 0 : Math.floor((t - REVEAL_START_MS) / REVEAL_STEP_MS) + 1;
-    return { rows, winner: t >= winner, vote: t >= vote };
+    return { rows, winner: t >= winner };
   }
 
-  /** Results screen, every frame: the reveal steps, their sounds, confetti and the vote countdown. */
-  private framePodium(now: number, dt: number): void {
-    const t = this.stateMs + this.revealOffset;
+  /** Results screen, every frame: the reveal steps, their sounds and confetti, then the room. */
+  private framePodium(dt: number): void {
+    const t = this.stateMs;
+    if (t >= this.revealTimes().done) return this.toLobby();
     const r = this.revealAt(t);
     const was = this.reveal;
-    if (r.rows !== was.rows || r.winner !== was.winner || r.vote !== was.vote) {
+    if (r.rows !== was.rows || r.winner !== was.winner) {
       this.reveal = r;
       this.mpUi.setReveal(r);
       if (r.winner && !was.winner) {
         this.sound.play('milestone');
-        if (this.ranking.some((e) => e.place === 1 && e.id === this.session?.myId)) this.sound.play('new_best');
+        if (this.iWon()) this.sound.play('new_best');
         for (const v of this.winnerViews) v.setMode('celebrate');
         this.confettiMs = CONFETTI_EVERY_MS;
       } else if (r.rows !== was.rows) this.sound.play('ui_tap');
-      if (r.vote && !was.vote) {
-        for (const v of this.winnerViews) v.setMode('idle');
-        this.mpUi.updateResults(this.resultsData(now));
-      }
     }
-    if (r.winner && !r.vote) {
+    if (r.winner) {
       this.confettiMs += dt;
       if (this.confettiMs >= CONFETTI_EVERY_MS) {
         this.confettiMs = 0;
         this.particles.confettiBurst(Math.round(this.stage.layout.viewW / 2), RESULTS_CHAR_FEET - 50, this.reducedMotion);
       }
     }
-    if (r.vote) this.mpUi.setResultsStatus(this.voteStatus(now));
     for (const v of this.winnerViews) v.update(dt, false);
-    this.player.hidden = !r.vote; // your character, in the winner's place once the vote shows
   }
 
-  /** The vote line: the countdown once 2+ voted, else what you're waiting for. */
-  private voteStatus(now: number): string | null {
-    const s = this.session;
-    const players = s?.room?.players ?? [];
-    if (players.length < 2) return pt.needPlayers;
-    const voters = players.filter((p) => p.ready).length;
-    const at = s?.againAtLocal ?? null;
-    if (voters >= 2 && at !== null && at > now) return `${pt.startsIn} ${Math.ceil((at - now) / 1000)}`;
-    return s?.me?.ready ? pt.waitingOther : pt.playAgainAsk;
-  }
-
-  private resultsData(now: number): ResultsData {
+  private resultsData(): ResultsData {
     const s = this.session;
     return {
-      myId: s?.myId ?? '', ranking: this.ranking, players: s?.room?.players ?? [], chat: s?.chat ?? [],
-      voted: s?.me?.ready ?? false, status: this.voteStatus(now), characterName: this.character.name,
-      micOn: s?.micOn ?? false,
-      // The results' own mode (the ranking carries lives in Vaquinha).
-      mode: this.ranking.some((r) => r.lives !== undefined) ? 'vaquinha' : 'normal',
+      myId: s?.myId ?? '', ranking: this.ranking, players: s?.room?.players ?? [],
+      mode: this.results.mode,
+      teams: this.results.teams,
     };
   }
 
   private showPodiumUi(): void {
-    this.mpUi.showResults(this.resultsData(performance.now()), this.reveal);
+    this.mpUi.showResults(this.resultsData(), this.reveal);
   }
 
   /**
@@ -1013,16 +1047,16 @@ export class Game {
         rv.view.draw(cp, x, y, pos?.vy ?? 0, { layer: L.player - 0.5, alpha: SHADOW_ALPHA, tint: 0x000000 });
       } else if (r.id === race.watchId) {
         rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0);
-        if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12);
+        if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12, r.team);
       }
     }
   }
 
-  /** A name centred over the player column, white with a black outline. */
-  private drawLabel(d: Draw2D, text: string, y: number): void {
+  /** A name centred over the player column, white (team rooms: the team's colour) with a black outline. */
+  private drawLabel(d: Draw2D, text: string, y: number, team?: Team): void {
     const x = Math.round(PLAYER_X - this.font.width(text) / 2);
     for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, text, x + ox, y + oy, 1, 'black');
-    this.font.drawGL(d, L.hud + 0.5, text, x, y, 1, 'white');
+    this.font.drawGL(d, L.hud + 0.5, text, x, y, 1, 'white', team ? rgb(TEAM_COLOR[team]) : undefined);
   }
 
   /** A small white arrow above your own head, so you can find yourself among the shadows. */
@@ -1111,7 +1145,7 @@ export class Game {
       case 'mpMenu':
       case 'lobby':
       case 'podium':
-        if (this.state === 'podium') this.framePodium(now, dt);
+        if (this.state === 'podium') this.framePodium(dt);
         this.cosmeticScroll += (72 / 1000) * dt * (this.reducedMotion ? 0.5 : 1);
         if (!this.reducedMotion) this.ui.bobLogo(Math.round(Math.sin((now / 1000) * Math.PI) * 2));
         break;
@@ -1227,11 +1261,8 @@ export class Game {
     } else if (this.state === 'mpMenu') {
       // No character on this screen.
     } else if (this.state === 'podium') {
-      // The winner(s), side by side, while they celebrate; then your character in their place
-      // (with ◀ ▶ around it) for the next race.
-      if (this.reveal.vote) {
-        this.player.draw(cp, Math.round(v.viewW / 2), RESULTS_CHAR_FEET - FEET_DY, 0);
-      } else if (this.reveal.winner) {
+      // The winner(s), side by side, while they celebrate.
+      if (this.reveal.winner) {
         const k = this.winnerViews.length;
         this.winnerViews.forEach((pv, i) => {
           const x = Math.round(v.viewW / 2 + (i - (k - 1) / 2) * 56);
@@ -1329,7 +1360,8 @@ export class Game {
       state: this.state, score: this.world.score, tick: this.world.tick, alive: this.world.alive, y: this.world.y,
       character: this.character.id, draws: this.draw.drawCalls + this.drawHd.drawCalls + 1, hiddenAt: this.hiddenAt,
       room: this.session?.room ?? null, me: this.session?.myId ?? null, seed: this.race?.seed ?? null,
-      ranking: this.pendingResults ?? (this.state === 'podium' ? this.ranking : null),
+      ranking: this.pendingResults?.ranking ?? (this.state === 'podium' ? this.ranking : null),
+      teams: this.pendingResults?.teams ?? (this.state === 'podium' ? this.results.teams ?? null : null),
       watching: this.watching ? this.race?.watchId ?? null : null, spectator: this.race?.spectator ?? false,
       reveal: this.state === 'podium' ? this.reveal : null,
     };

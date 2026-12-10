@@ -7,6 +7,7 @@
 import type { Assets, Frame } from '../assets/loader';
 import type { BitmapFont } from '../render/font';
 import type { Layout } from '../render/stage';
+import { VOLUME_STEPS } from '../save';
 import { pt } from '../strings';
 import { iconCanvas, type IconName } from './icons';
 
@@ -37,6 +38,8 @@ export interface SettingsData {
   reducedMotion: boolean;
   assist: boolean;
   hazardOutline: boolean;
+  /** 0..VOLUME_STEPS. */
+  volume: number;
 }
 
 export type SettingKey = 'music' | 'sfx' | 'haptics' | 'reducedMotion' | 'assist' | 'hazardOutline';
@@ -49,10 +52,14 @@ export interface UiHandlers {
   closeSettings(): void;
   toggleMute(): void;
   toggleSetting(k: SettingKey): void;
+  /** Volume one step up (+1) or down (-1). */
+  stepVolume(delta: number): void;
   restart(): void;
   home(): void;
   resume(): void;
   multiplayer(): void;
+  /** Team rooms (TIME X TIME). */
+  teams(): void;
   uiTap(): void;
 }
 
@@ -134,11 +141,11 @@ export class Ui {
   // -------------------------------------------------------------------------
 
   /** Bitmap text block (wrapped lines), scale ≥ 2 for readability (GDD §12). */
-  text(s: string, scale = 2, o: { gold?: boolean; outline?: boolean; color?: 'white' | 'black'; maxChars?: number } = {}): HTMLDivElement {
+  text(s: string, scale = 2, o: { gold?: boolean; tint?: string; outline?: boolean; color?: 'white' | 'black'; maxChars?: number } = {}): HTMLDivElement {
     const box = el('div', 'text');
     const maxChars = o.maxChars ?? Math.floor((this.layout?.viewW ?? 216) / (8 * scale)) - 1;
     for (const line of wrap(s, maxChars)) {
-      box.appendChild(sized(this.font.canvas(line, { outline: o.outline ?? true, gold: o.gold, color: o.color }), scale));
+      box.appendChild(sized(this.font.canvas(line, { outline: o.outline ?? true, gold: o.gold, tint: o.tint, color: o.color }), scale));
     }
     return box;
   }
@@ -174,9 +181,10 @@ export class Ui {
 
   /**
    * A button with a bitmap-text label on a panel-coloured plate. 2× text when it fits the
-   * view, else 1×. `variant` 'go' is green (ready, start), 'danger' red (remove).
+   * view, else 1×. `variant` 'go' is green (ready, start), 'danger' red (remove), 'share' sky
+   * blue (invite), 'whatsapp' WhatsApp green.
    */
-  textButton(label: string, onClick: () => void, parent: HTMLElement, o: { scale?: number; disabled?: boolean; variant?: 'go' | 'danger' | 'share'; aria?: string } = {}): HTMLButtonElement {
+  textButton(label: string, onClick: () => void, parent: HTMLElement, o: { scale?: number; disabled?: boolean; variant?: 'go' | 'danger' | 'share' | 'whatsapp'; aria?: string } = {}): HTMLButtonElement {
     const b = el('button', `btn tbtn${o.variant ? ` ${o.variant}` : ''}`, parent);
     b.type = 'button';
     b.setAttribute('aria-label', o.aria ?? label);
@@ -267,11 +275,14 @@ export class Ui {
       t.appendChild(this.at(row, 'center', 262));
     }
 
-    // Menu: single player (the classic run) or multiplayer rooms.
+    // Menu: single player (the classic run), then multiplayer rooms and team rooms side by side
+    // (1×: three 2× buttons don't fit above the corner buttons on a 384 lp tall view).
     const menu = el('div', 'menu', t);
     this.textButton(pt.singlePlayer, this.h.play, menu);
-    this.textButton(pt.multiplayer, this.h.multiplayer, menu);
-    this.at(menu, 'center', 290);
+    const mp = el('div', 'row menu-mp', menu);
+    this.textButton(pt.multiplayer, this.h.multiplayer, mp, { scale: 1 });
+    this.textButton(pt.teamsMode, this.h.teams, mp, { scale: 1 });
+    this.at(menu, 'center', 286);
 
     const settings = this.packButton('settings', 2, pt.a11y.settings, this.h.openSettings, t);
     settings.style.position = 'absolute';
@@ -314,6 +325,17 @@ export class Ui {
     this.packButton('close', 2, pt.a11y.close, this.h.closeSettings, closeRow);
     const head = el('div', 'panel-head', panel);
     head.appendChild(this.text(pt.settings, 2, { maxChars: 13 }));
+
+    // Volume: − / a 10-step bar / +.
+    const vol = el('div', 'setting volume', panel);
+    vol.setAttribute('role', 'group');
+    vol.setAttribute('aria-label', `${pt.volume} ${d.volume * 10}%`);
+    vol.appendChild(this.text(pt.volume, 2));
+    const ctl = el('div', 'row', vol);
+    this.button(iconCanvas('minus'), 2, pt.a11y.volumeDown, () => this.h.stepVolume(-1), ctl);
+    const bar = el('div', 'vbar', ctl);
+    for (let k = 0; k < VOLUME_STEPS; k++) el('span', k < d.volume ? 'on' : '', bar);
+    this.button(iconCanvas('plus'), 2, pt.a11y.volumeUp, () => this.h.stepVolume(1), ctl);
 
     const rows: [SettingKey, string, boolean][] = [
       ['music', pt.music, d.music],

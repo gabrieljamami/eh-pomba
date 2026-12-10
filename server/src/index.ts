@@ -1,7 +1,8 @@
 /**
  * EH POMBA! room server: a Cloudflare Worker with one Durable Object per room (GDD §11.8).
  *
- *   POST /rooms[?mode=M]  → { code }  creates a room with a fresh 5-character code (mode: normal | vaquinha)
+ *   POST /rooms[?mode=M][&teams=1]  → { code }  creates a room with a fresh 5-character code (initial mode, normal by
+ *                                     default, the host changes it in the room; teams=1: a team room, fixed)
  *   GET  /rooms/:code     → WebSocket to that room (first message: hello)
  *   GET  /health          → ok
  *
@@ -42,10 +43,11 @@ export default {
     if (url.pathname === '/rooms' && req.method === 'POST') {
       const m = url.searchParams.get('mode');
       const mode: Mode = isMode(m) ? m : 'normal';
+      const teams = url.searchParams.get('teams') === '1' ? '&teams=1' : '';
       for (let k = 0; k < 8; k++) {
         const code = randomCode();
         const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
-        const res = await stub.fetch(`https://room/${code}/create?mode=${mode}`, { method: 'POST' });
+        const res = await stub.fetch(`https://room/${code}/create?mode=${mode}${teams}`, { method: 'POST' });
         if (res.ok) return json({ code });
       }
       return json({ error: 'busy' }, 503);
@@ -75,7 +77,7 @@ export class Room {
       // Codes are random; a clash with a room that still has players is refused (the Worker retries).
       if (this.core && this.core.size > 0) return new Response('taken', { status: 409 });
       const m = url.searchParams.get('mode');
-      await this.state.storage.put({ created: Date.now(), mode: isMode(m) ? m : 'normal' });
+      await this.state.storage.put({ created: Date.now(), mode: isMode(m) ? m : 'normal', teams: url.searchParams.get('teams') === '1' });
       this.core = null; // an old, empty room with this code: start over with the new mode
       return new Response('ok');
     }
@@ -108,7 +110,8 @@ export class Room {
     }
 
     const stored = await this.state.storage.get('mode');
-    const core = (this.core ??= new RoomCore(code, () => Date.now(), Math.random, isMode(stored) ? stored : 'normal'));
+    const teams = (await this.state.storage.get('teams')) === true;
+    const core = (this.core ??= new RoomCore(code, () => Date.now(), Math.random, isMode(stored) ? stored : 'normal', teams));
     let id: string | null = null;
     server.addEventListener('message', (e) => {
       const msg = parseClientMsg(e.data);
