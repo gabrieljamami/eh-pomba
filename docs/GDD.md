@@ -8,7 +8,7 @@
 | Date | 2026-12-09 |
 | Platform | Mobile web (iOS Safari, Android Chrome), portrait. Desktop browsers also work. |
 | Engine | Three.js (orthographic 2D), TypeScript, Vite |
-| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel) |
+| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel, Adaibas, Marquinho) |
 | Monetization | None |
 | Hosting | Netlify, site name `ehpomba-jamamigames` (→ `ehpomba-jamamigames.netlify.app`) |
 
@@ -19,7 +19,7 @@
 ## 1. Overview
 
 ### Elevator pitch
-Pick your favourite chibi hero (Bia, Biel or one of four pixel adventurers) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
+Pick your favourite chibi hero (Bia, Biel, Adaibas or Marquinho) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
 
 ### Genre
 One-button endless side-scroller (tap-to-hop). It uses the mechanic of the genre Flappy Bird made famous, but none of its identity.
@@ -395,14 +395,16 @@ Tile indices for each skin are in `assets.json` under `roles.pillarSkins` (grass
 
 ### 10.3 Characters (all cosmetic, all free)
 
-The roster is **Bia and Biel only** (decided by the creator, 2026-12-09). The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
+The roster is **Bia, Biel, Adaibas and Marquinho**, in that carousel order (Bia and Biel only decided by the creator on 2026-12-09; Adaibas and Marquinho added by the creator the same day). Their source art is in `Main Characters/custom characters/`. The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
 
 | Character | Source | Animations available | Prep needed |
 |---|---|---|---|
 | **Biel** | `mainCharacters.biel`: `normal.png`, `moves.png` (8 poses), `crashing.png` (6 poses). All transparent PNGs, ~1024-scale. | Full set | **Complete.** The grey some viewers show sits under alpha 0. Threshold alpha at 128 to drop the soft edge pixels. Each pose is about 53 art-pixels tall and is used at one texel per art pixel in a 64 × 64 frame. Moves → animation: idle = `normal.png` only (one still frame; it is cleaner than moves pose 1), doubleJump = poses 3 → 4, jump = pose 4, fall = pose 5. Crash → see the table below. |
 | **Bia** | `mainCharacters.bia`: `normal.jpeg`, `moves.jpeg` (8 poses, matching Biel's), `crashing.png` (6 poses, transparent). | Full set | **Complete.** The JPEGs sit on a clean white background (253–255). Cut it out by flood-filling white from **outside** each pose only, because her bikini has white inside the outline that must stay. Then the same steps and pose mapping as Biel. |
+| **Adaibas** | `mainCharacters.adaibas`: `idle.png` (the normal pose), `Gemini_Generated_Image_…png` (the 8 move poses, matching Biel's) and `moves.png` (despite its name, the 6 crash poses). All transparent PNGs, ~1024-scale. | Full set | **Complete.** A pilot with headset, glasses and briefcase. The move and crash sheets are AI art with no clean pixel grid, so `assets.json` fixes their sampling grid at Bia and Biel's 4.67 px. `idle.png` has a clean 8 px grid (twice their detail) and is sampled every 16 px, so all three are about 53 texels tall. Neighbouring pose boxes overlap a little (hands, briefcase), so the tool gives each blob to the box holding most of it. Same pose mapping as Biel. |
+| **Marquinho** | `mainCharacters.marquinho`: three `Gemini_Generated_Image_5k8hho5k8hho5k8h` PNGs. The base file is the normal pose, `(1)` holds the 8 move poses (matching Biel's) and `(2)` the 6 crash poses. All transparent, ~1024-scale. | Full set | **Complete.** The normal pose has a clean 16 px grid like Bia's and Biel's. The move and crash sheets are AI art with no clean grid (the moves have one only across), so `assets.json` fixes both at 4.67 px, as for Adaibas. Same pose mapping as Biel. |
 
-**Crash poses (Bia and Biel, `crashing`, 6 frames, same layout for both):**
+**Crash poses (every character, `crashing`, 6 frames, same layout for all):**
 
 | Pose | Shows | Used for |
 |---|---|---|
@@ -415,9 +417,9 @@ The roster is **Bia and Biel only** (decided by the creator, 2026-12-09). The Pi
 
 Crash frames are larger than the move frames (the burst and stars stick out), anchored bottom-centre on the feet line. The hitbox doesn't matter by then.
 
-**Fallback for missing frames:** if a skin is missing an animation, it animates procedurally. The hop is squash-stretch (§8.1), jump/fall is rotation only, and hit is a white flash + a 2 lp shake. Both characters have full art, so this is only a safety net.
+**Fallback for missing frames:** if a skin is missing an animation, it animates procedurally. The hop is squash-stretch (§8.1), jump/fall is rotation only, and hit is a white flash + a 2 lp shake. Every character in the roster has full art, so this is only a safety net.
 
-Plain nearest-neighbour downscaling of the large art loses the face, so the frames are **native resolution**. The source art is pixel art scaled up (about 4.7 source px per art pixel on the `moves` sheets, 16 on `normal.png`; Bia's crash sheet is finer at about 3.4, and Biel's crash sheet has non-square art pixels of about 4.7 × 3.3). `tools/make_custom_sprites.mjs` detects each sheet's grid and samples one texel per art pixel, so nothing is lost. Move poses go in **64 × 64** frames at 1 texel = 1 lp, so they share the world's pixel size. Crash poses keep their own finer texels, scaled by the grid ratio (`lpPerTexelX/Y` in `assets.json`) to match the moves on screen. The characters are drawn in a second, full-resolution pass (`Stage.hdScene`) with every texel a whole number of device pixels; that pass is clipped at the ground line, so the death fall still goes behind the ground.
+Plain nearest-neighbour downscaling of the large art loses the face, so the frames are **native resolution**. The source art is pixel art scaled up (about 4.7 source px per art pixel on the `moves` sheets, 16 on `normal.png`; Bia's crash sheet is finer at about 3.4, and Biel's crash sheet has non-square art pixels of about 4.7 × 3.3). `tools/make_custom_sprites.mjs` detects each sheet's grid (or uses the `grid` an `assets.json` entry sets, for art without a clean one) and samples one texel per art pixel, so nothing is lost. Move poses go in **64 × 64** frames at 1 texel = 1 lp, so they share the world's pixel size. Crash poses keep their own finer texels, scaled by the grid ratio (`lpPerTexelX/Y` in `assets.json`) to match the moves on screen. The characters are drawn in a second, full-resolution pass (`Stage.hdScene`) with every texel a whole number of device pixels; that pass is clipped at the ground line, so the death fall still goes behind the ground.
 
 ### 10.4 Audio
 **Done:** `src/audio/sound.js`. Everything (music and SFX) is synthesized live with the Web Audio API, so there are **no audio files**, nothing to license and nothing to download. It is all original. **Nothing resembles Flappy Bird's wing flap, "point" ding or "hit/die" sounds.** Preview every sound with `tools/audio-lab.html` (serve the repo over HTTP, e.g. `python -m http.server`).
@@ -699,9 +701,9 @@ Decisions made on the creator's behalf. Change any of them in this document befo
 1. **Orientation:** portrait (confirmed by the creator). The landscape mock-up is used only for look and feel.
 2. **Multiplayer:** solo ships first. The architecture is multiplayer-ready from the MVP: seeded deterministic sim, input logs, difficulty by pair index (confirmed by the creator). Live rooms are post-v1.0.
 3. **Characters:** cosmetic only, with identical physics and hitbox (confirmed by the creator).
-4. **Unlocks:** both characters are free from the start (confirmed by the creator). No other unlockables, achievements or currency.
+4. **Unlocks:** every character is free from the start (confirmed by the creator). No other unlockables, achievements or currency.
 5. **Platform** = mobile web (PWA) on iOS Safari and Android Chrome, not native apps, per CLAUDE.md and Netlify hosting.
-6. **Roster** = Bia and Biel only (changed by the creator, 2026-12-09; it was Bia, Biel + the 4 Pixel Adventure heroes). Bia is the default.
+6. **Roster** = Bia, Biel, Adaibas and Marquinho (changed by the creator, 2026-12-09; it was Bia, Biel + the 4 Pixel Adventure heroes, then Bia and Biel only). Bia is the default.
 7. **The action is a double-jump hop** (the pack's `doubleJump` animation + dust puff), not wing flapping. This keeps the identity away from birds.
 8. **Logical resolution** is 216 × 384 lp, extendable to 240 × 520 for aspect ratio, with integer scaling via a low-res render target.
 9. **All tuning numbers** in §4 and §6 are starting values, to be confirmed by playtesting.

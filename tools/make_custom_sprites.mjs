@@ -1,17 +1,20 @@
-// Builds the game sprite strips for Bia and Biel (GDD §10.3) and the PWA icons.
+// Builds the game sprite strips for every character in roles.characters (GDD §10.3) and the PWA
+// icons.
 // Run with `npm run sprites` (needs the `sharp` dev dependency).
 //
 // The source art is pixel art scaled up (~4.7 source px per art pixel on the moves sheets, 16 on
 // normal.png, ~3.4 on Bia's crash sheet, ~4.7 × 3.3 on Biel's). For each sheet the script:
 //   1. Bia's JPEGs: flood-fills near-white from the edge of each pose box only (white inside her
 //      outline stays), making it transparent. All poses: alpha thresholded at 128.
-//   2. Detects the art-pixel grid (period and origin per axis) from where colours change.
-//   3. Samples one texel per art pixel (the most common colour of each cell's inner half), so
+//   2. Gives each opaque blob to the pose box holding most of it, so where boxes overlap (a hand or a
+//      flying briefcase reaching into the next pose) no pose picks up a neighbour's pixels.
+//   3. Detects the art-pixel grid (period and origin per axis) from where colours change.
+//   4. Samples one texel per art pixel (the most common colour of each cell's inner half), so
 //      nothing is merged or invented.
-//   4. Anchors move poses bottom-centre in 64 × 64 frames (one texel = one lp in game, ~53 lp
+//   5. Anchors move poses bottom-centre in 64 × 64 frames (one texel = one lp in game, ~53 lp
 //      tall) and crash poses bottom-centre in frames of their own size (their texels are drawn at
 //      the grid ratio to the moves sheet, lpPerTexelX/Y, so they match the moves on screen).
-//   5. Writes strips to "Main Characters/<name>/game/" and registers them in assets.json under
+//   6. Writes strips to "Main Characters/custom characters/<name>/game/" and registers them in assets.json under
 //      mainCharacters.<name>.sprites (idle, doubleJump, jump, fall, crash).
 // Rerunning the script overwrites hand edits to these PNGs.
 import fs from 'node:fs';
@@ -201,6 +204,55 @@ function sampleNative(img, box, g) {
   return b ? crop(out, b) : out;
 }
 
+/**
+ * One view of the sheet per box. Each 8-connected opaque blob (pixels inside the boxes only: Bia's
+ * JPEG background outside them is still opaque) belongs to the box holding most of its pixels; a box whose area holds pixels of another box's blobs gets a copy of the sheet with
+ * those cleared. Boxes that overlap nothing foreign share the sheet itself.
+ */
+function ownedViews(img, boxes) {
+  const { data, w, h } = img;
+  const label = new Int32Array(w * h).fill(-1);
+  const inBox = (b, x, y) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+  const solid = new Uint8Array(w * h);
+  for (const b of boxes) {
+    for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) solid[y * w + x] = data[(y * w + x) * 4 + 3] ? 1 : 0;
+  }
+  const owner = [];
+  for (let i = 0; i < w * h; i++) {
+    if (label[i] >= 0 || !solid[i]) continue;
+    const id = owner.length;
+    const count = new Array(boxes.length).fill(0);
+    const stack = [i];
+    label[i] = id;
+    while (stack.length) {
+      const j = stack.pop();
+      const x = j % w, y = (j / w) | 0;
+      boxes.forEach((b, k) => { if (inBox(b, x, y)) count[k]++; });
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          const k = yy * w + xx;
+          if (label[k] < 0 && solid[k]) { label[k] = id; stack.push(k); }
+        }
+      }
+    }
+    owner.push(count.indexOf(Math.max(...count)));
+  }
+  return boxes.map((b, k) => {
+    let view = img;
+    for (let y = b.y; y < b.y + b.h; y++) {
+      for (let x = b.x; x < b.x + b.w; x++) {
+        const i = y * w + x;
+        if (label[i] < 0 || owner[label[i]] === k) continue;
+        if (view === img) view = { data: Buffer.from(data), w, h };
+        view.data[i * 4 + 3] = 0;
+      }
+    }
+    return view;
+  });
+}
+
 /** Prepares a sheet for native sampling: Bia's JPEG background is cut per pose box first. */
 function prepareSheet(img, boxes, jpeg) {
   if (!jpeg) return threshold(img);
@@ -243,12 +295,16 @@ async function nativePoses(node) {
   const movesImg = prepareSheet(await load(node.moves), node.moves.frames, jpeg(node.moves));
   const crashImg = prepareSheet(await load(node.crashing), node.crashing.frames, false);
   const normalImg = prepareSheet(await load(node.normal), [nb], jpeg(node.normal));
-  const gMoves = sheetGrid(movesImg, node.moves.frames);
-  const gCrash = sheetGrid(crashImg, node.crashing.frames);
-  const gNormal = sheetGrid(normalImg, [nb]);
+  // A sheet without a clean grid (e.g. AI art that only looks like pixel art) sets `grid` in
+  // assets.json: { x: { p, origin }, y: { p, origin } } in source pixels.
+  const gMoves = node.moves.grid ?? sheetGrid(movesImg, node.moves.frames);
+  const gCrash = node.crashing.grid ?? sheetGrid(crashImg, node.crashing.frames);
+  const gNormal = node.normal.grid ?? sheetGrid(normalImg, [nb]);
+  const movesViews = ownedViews(movesImg, node.moves.frames);
+  const crashViews = ownedViews(crashImg, node.crashing.frames);
   return {
-    moves: node.moves.frames.map((b) => sampleNative(movesImg, b, gMoves)),
-    crash: node.crashing.frames.map((b) => sampleNative(crashImg, b, gCrash)),
+    moves: node.moves.frames.map((b, k) => sampleNative(movesViews[k], b, gMoves)),
+    crash: node.crashing.frames.map((b, k) => sampleNative(crashViews[k], b, gCrash)),
     normal: sampleNative(normalImg, nb, gNormal),
     gMoves, gCrash, gNormal,
   };
@@ -317,8 +373,8 @@ async function buildIcons(poses) {
   console.log(`icons → ${dir}`);
 }
 
-const bia = await buildCharacter('bia');
-const biel = await buildCharacter('biel');
-await buildIcons([bia, biel]);
+const idle = {};
+for (const { id } of index.roles.characters) idle[id] = await buildCharacter(id);
+await buildIcons([idle.bia, idle.biel]);
 fs.writeFileSync(indexPath, JSON.stringify(index, null, 2) + '\n');
 console.log('assets.json updated');
