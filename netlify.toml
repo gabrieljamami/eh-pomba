@@ -2,6 +2,9 @@
 [build]
   command = "npm run build"
   publish = "dist"
+  # Each production deploy costs credits: skip the build when a push changes nothing players
+  # download (room server, docs, tests, tools, unpublished source art). See the script.
+  ignore = "node tools/netlify-ignore.mjs"
 
 [build.environment]
   NODE_VERSION = "22"

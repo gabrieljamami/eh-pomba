@@ -41,3 +41,28 @@ describe('static site build', () => {
     expect(dropped.every((p) => p.startsWith(chars) || p === index.images.background.skySource.path || p === logo)).toBe(true);
   });
 });
+
+describe('netlify ignore rule', () => {
+  it('builds for what players download and skips the rest', async () => {
+    const { needsDeploy } = await import('../tools/netlify-ignore.mjs');
+    const sky = 'assets/pixel-adventure/Background/sky.jpg';
+    const chars = 'assets/pixel-adventure/Main Characters/custom characters/';
+    for (const f of ['src/fsm.ts', 'index.html', 'assets/assets.json', 'assets/sw.js', 'package.json', '.env.production',
+      'netlify.toml', 'vite.config.ts', `${chars}bia/game/Idle (64x64).png`, 'assets/pixel-adventure/Other/Dove (22x14).png']) {
+      expect(needsDeploy(f, sky), f).toBe(true);
+    }
+    for (const f of ['server/src/roomCore.ts', 'wrangler.toml', 'docs/GDD.md', 'CLAUDE.md', 'tests/sim.test.ts',
+      'tools/make_dove.mjs', `${chars}bia/idle.png`, `${chars}biel/option 2/normal.png`, sky, 'assets/pixel-adventure/logo/logo.jpeg']) {
+      expect(needsDeploy(f, sky), f).toBe(false);
+    }
+  });
+
+  it('skips exactly the source art the build leaves out', async () => {
+    const { needsDeploy } = await import('../tools/netlify-ignore.mjs');
+    const { unpublishedSources } = await import('../vite.config');
+    // A dropped path may be a file or a folder: try the path itself and a file inside it.
+    for (const p of unpublishedSources('assets').map((p) => 'assets/' + p.split(/[\\/]/).join('/'))) {
+      expect(needsDeploy(p) && needsDeploy(p + '/x.png'), p).toBe(false);
+    }
+  });
+});
