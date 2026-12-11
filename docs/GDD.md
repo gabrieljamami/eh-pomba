@@ -8,7 +8,7 @@
 | Date | 2026-12-09 |
 | Platform | Mobile web (iOS Safari, Android Chrome), portrait. Desktop browsers also work. |
 | Engine | Three.js (orthographic 2D), TypeScript, Vite |
-| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince) |
+| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga, Zé Rafael) + the creator's sky picture |
 | Monetization | None |
 | Hosting | Netlify, site name `ehpomba-jamamigames` (→ `ehpomba-jamamigames.netlify.app`) |
 
@@ -19,7 +19,7 @@
 ## 1. Overview
 
 ### Elevator pitch
-Pick your favourite chibi hero (Bia, Biel, Adaibas, Marquinho, Cayo, Jão or Prince) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
+Pick your favourite chibi hero (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga or Zé Rafael) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
 
 ### Genre
 One-button endless side-scroller (tap-to-hop). It uses the mechanic of the genre Flappy Bird made famous, but none of its identity.
@@ -438,10 +438,7 @@ The game remains playable without reading: Ready and Playing use icons and digit
 
 | z | Layer | Source | Scroll factor | Notes |
 |---|---|---|---|---|
-| 0 | Sky | Vertical gradient quad (MVP: `background.blue` 64 × 64 tile) | 0 (MVP tile drifts diagonally at 8 lp/s, like the pack does) | Static colour field. |
-| 1 | Far cloud bank | **Art from the creator** (216 × 96 tileable strip) | 0.10 | Soft, low-contrast, near the horizon. |
-| 2 | Mid clouds | **Art from the creator** (3 cloud sprites, 48–80 lp wide) | 0.30 | Randomly placed (seeded, visual only). |
-| 3 | Near clouds | **Art from the creator** (2 small sprites) | 0.50 | Sparse, 1–2 on screen. |
+| 0 | Sky | `background.sky`: the creator's sky picture (sun, clouds, dithered gradient; `Background/sky.jpg`, 2000 × 2000 of 16 px art pixels), sampled by `npm run sprites` to 125 × 125 texels and drawn at 3 lp per texel (375 lp square) | 0.08 (0.04 with reduced motion) | From the top of the view; every other copy is mirrored so the edges meet. It only follows the world's forward movement (menus' ground scroll included), so a new run doesn't make it jump. Below the picture its bottom colour (`fillBelow`, `#71A3FF`) fills down to the ground. It replaces the pack's `background.blue` tile (2026-12-10). |
 | 4 | Pillars, saws | `terrain.terrain`, `traps.saw.on`, `traps.platforms.chain` | 1.00 | Gameplay layer. |
 | 5 | Particles | `other.dustParticle`, `other.confetti` | 1.00 / screen | |
 | 6 | Character | Player skin | — (fixed x) | |
@@ -461,7 +458,7 @@ Tile indices for each skin are in `assets.json` under `roles.pillarSkins` (grass
 
 ### 10.3 Characters (all cosmetic, all free)
 
-The roster is **Bia, Biel, Adaibas, Marquinho, Cayo, Jão and Prince**, in that carousel order (Bia and Biel only decided by the creator on 2026-12-09; Adaibas and Marquinho added by the creator the same day; Cayo, Jão and Prince added on 2026-12-10). Their source art is in `Main Characters/custom characters/`. The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
+The roster is **Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga and Zé Rafael**, in that carousel order (Bia and Biel only decided by the creator on 2026-12-09; Adaibas and Marquinho added by the creator the same day; Cayo, Jão and Prince added on 2026-12-10, then Gaga and Zé Rafael). Their source art is in `Main Characters/custom characters/`. The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
 
 | Character | Source | Animations available | Prep needed |
 |---|---|---|---|
@@ -472,6 +469,8 @@ The roster is **Bia, Biel, Adaibas, Marquinho, Cayo, Jão and Prince**, in that 
 | **Cayo** | `mainCharacters.cayo`: `idle.png` (the normal pose), `moving.png` (the 8 move poses, matching Biel's) and `crashing.png` (the 6 crash poses). All transparent, ~1024-scale. | Full set | **Complete.** A lumberjack with beanie, logs and axe. Prepared like Adaibas: `idle.png` has a clean 8 px grid and is sampled every 16 px, and the AI-art move and crash sheets are fixed at 4.67 px. Same pose mapping as Biel. |
 | **Jão** | `mainCharacters.jao`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A sushi chef on a surfboard. `idle.png` as Cayo's. His moves sheet draws him smaller than the others (to fit the board), so it is sampled every 3.4 px to come out ~54 texels tall like his idle pose. His crash sheet draws him ~1.6× bigger than the moves, so it is sampled at 4.67 px with `artScale: 1.6`, which draws its texels at ~0.86 lp to match the moves on screen. Same pose mapping as Biel. |
 | **Prince** | `mainCharacters.prince`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A crowned hero in a red speed suit. His chest emblem was a well-known comic hero's logo, so it was repainted in all three sheets as a plain yellow bolt on the suit red (2026-12-10), drawn in whole cells of the sampling grid so the frames show it crisply. Prepared like Cayo; the crown makes him ~57 texels tall, 4 more than the others. Same pose mapping as Biel. |
+| **Gaga** | `mainCharacters.gaga`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A man in a suit and red tie with glasses, a crutch and a tennis racket. `idle.png` has a clean 8 px grid and is sampled every 16 px with the cells' inner halves on whole art pixels; the moves and crash sheets are fixed at 4.67 px, like Cayo's. In each crash pose the crutch and racket fly off as separate blobs, so each pose box includes its own two (poses 1 and 2's boxes are set by hand: a nearest-pose rule gave them to the neighbour). Same pose mapping as Biel. |
+| **Zé Rafael** | `mainCharacters.zerafael` (id `zerafael`: ids are lowercase): `idle.png`, `running.png` (the 8 move poses) and `crashing.png`. All transparent, ~1024-scale. | Full set | **Complete.** Zé, in a black-and-white striped shirt and glasses, is drawn **inside an elevator** in every pose, and the elevator is part of the sprite (the creator's choice, 2026-12-10). So the elevator, not Zé, fills the frame: the sheets are sampled so the elevator is ~56 texels tall (moves and crash every 3.45 px, the 3D idle elevator every 14.3 px), which leaves Zé ~27 texels tall in flight (~19 in the idle pose). The hitbox stays the usual one, so the elevator's edges can overlap a pillar without a crash. His shirt's shield crest looked like a real club's, so in `idle.png` it was repainted as a plain white star (2026-12-10); on the move and crash sheets it is a few source pixels that sampling doesn't keep. Same pose mapping as Biel. |
 
 **Crash poses (every character, `crashing`, 6 frames, same layout for all):**
 
@@ -700,7 +699,7 @@ Goal: the core loop feels good on a real phone. One character, no polish beyond 
 - [x] Minimal Game Over: score, best, tap to restart (400 ms lockout).
 - [x] `save.ts`: best score in localStorage.
 - [x] Difficulty curve from §6.1 (no special pairs yet).
-- [x] Sky background (`background.blue` tile).
+- [x] Sky background (the creator's sky picture, `background.sky`, moving slowly with the world).
 - [x] Input-log replay test: same seed + presses → same score.
 - [ ] Deploy to Netlify as `ehpomba-jamamigames` (`netlify.toml` is ready). Playtest on an iPhone and an Android phone.
 
@@ -718,7 +717,7 @@ Goal: the core loop feels good on a real phone. One character, no polish beyond 
 - [x] Never two special pairs in a row; Δ + amplitude budget.
 - [x] Headless fairness bot: 10,000 seeds to score 200 (`npm run test:fairness`; there is no CI yet).
 - [x] Pillar skins by score band (`roles.pillarSkins` in `assets.json`).
-- [ ] Parallax: 3 cloud layers + sky gradient (**art provided by the creator later**). The sky tile drift is done; the cloud layers wait for the art.
+- [x] Parallax sky: the creator's picture (sun and clouds included) moves at 0.08 × the world's speed (§10.2).
 - [x] Juice: squash/stretch, dust puffs, score pop, hit-stop, shake, flash, death fall, confetti milestones.
 - [x] Audio engine, SFX set and music loop (`src/audio/sound.js`, §10.4).
 - [x] Wire the audio into the game: unlock on the first tap, the cues from §8, ducking, settings toggles, suspend when hidden.
@@ -798,7 +797,7 @@ Decisions made on the creator's behalf. Change any of them in this document befo
 11. **The HUD is the score only.** No pause button: the game auto-pauses on app switch. The mock-up's hints, banner, hearts, fruit counter and menu icon are removed.
 12. **One life;** touching any pillar, saw or the ground ends the run. Touching the top of the screen does not kill (a soft clamp).
 13. **Session length "0 s to forever"** = endless with a difficulty plateau at score 80. No time limit.
-14. **Clouds and the sky gradient** will be provided by the creator (confirmed by the creator). The MVP uses the pack's `background.blue` tile.
+14. **Clouds and the sky gradient** were provided by the creator as one sky picture (2026-12-10, §10.2).
 15. **Audio** is original and synthesized in code, including the music "Céu Aberto" (the creator asked for it to be made).
 16. **Save data** is `localStorage` only. No accounts, no cloud sync, no online leaderboard.
 17. **Tech stack:** Three.js + TypeScript + Vite, built as a static site and deployed to Netlify.

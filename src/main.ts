@@ -22,7 +22,7 @@ async function boot(): Promise<void> {
   const assets = await Assets.load('./assets.json');
   const r = assets.roles;
   const keys = [
-    r.backgroundTiles[0],
+    r.sky,
     r.obstacleTileset,
     r.playerSpawn,
     'traps.saw.on',

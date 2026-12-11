@@ -50,28 +50,47 @@ export interface ViewCtx {
 // Sky (z 0) and the ground (z 7)
 // ---------------------------------------------------------------------------
 
+/** The sky picture's size on screen: lp per texel (one texel per art pixel). */
+const SKY_SCALE = 3;
+/** The sky moves at this fraction of the world's speed (far away: slowly, as the players go). */
+const SKY_PARALLAX = 0.08;
+
 export class BackgroundView {
   private sky: Frame;
+  /** The colour under the sky picture, for views taller than it. */
+  private skyFill: number;
+  /** How far the sky has moved left (lp), and the scroll it last followed. */
+  private skyX = 0;
+  private lastScroll: number | null = null;
   private groundTop: Frame;
   private groundFill: Frame;
-  private t = 0;
 
   constructor(assets: Assets) {
-    this.sky = assets.frames(assets.roles.backgroundTiles[0])[0];
+    this.sky = assets.frames(assets.roles.sky)[0];
+    const fill = (assets.entry(assets.roles.sky) as { fillBelow?: string }).fillBelow;
+    this.skyFill = fill ? parseInt(fill.slice(1), 16) : 0x71a3ff;
     const g = assets.roles.groundTiles;
     this.groundTop = assets.tile(assets.roles.obstacleTileset, g.top[0], g.top[1]);
     this.groundFill = assets.tile(assets.roles.obstacleTileset, g.fill[0], g.fill[1]);
   }
 
-  /** dtMs drives the sky drift; scroll is the world scroll in lp. */
-  draw(d: Draw2D, v: ViewCtx, dtMs: number, scroll: number): void {
-    this.t += dtMs / 1000;
-    // Sky tile drifts diagonally at 8 lp/s (4 with reduced motion), like the pack does.
-    const drift = Math.floor(this.t * (v.reducedMotion ? 4 : 8)) % 64;
+  /** scroll is the world scroll in lp (the menus' ground scroll included). */
+  draw(d: Draw2D, v: ViewCtx, _dtMs: number, scroll: number): void {
+    // The sky follows the world's forward steps only: a new run resets the scroll, and the sky
+    // must not jump back with it.
+    const ds = this.lastScroll === null ? 0 : scroll - this.lastScroll;
+    this.lastScroll = scroll;
+    if (ds > 0 && ds < 64) this.skyX += ds * SKY_PARALLAX * (v.reducedMotion ? 0.5 : 1);
+    // The picture from the top of the view, every other copy mirrored so the edges meet
+    // seamlessly; its bottom colour fills the rest down to the ground.
+    const tw = this.sky.w * SKY_SCALE;
+    const th = this.sky.h * SKY_SCALE;
     const top = -v.topExtra;
-    for (let y = top - 64 + drift; y < top + v.viewH; y += 64) {
-      for (let x = -64 + drift; x < v.viewW; x += 64) d.spriteTL(L.sky, this.sky, x, y);
+    const x0 = -(Math.round(this.skyX) % (2 * tw));
+    for (let n = 0, x = x0; x < v.viewW; n++, x += tw) {
+      if (x + tw > 0) d.spriteTL(L.sky, this.sky, x, top, { scale: SKY_SCALE, flipX: n % 2 === 1 });
     }
+    if (top + th < GROUND_Y) d.rect(L.sky, 0, top + th, v.viewW, GROUND_Y - top - th, this.skyFill);
     // Ground: grass row + dirt fill to the bottom of the view.
     const off = -(Math.round(scroll) % 16);
     if (v.hazardOutline) {

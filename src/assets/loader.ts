@@ -80,6 +80,8 @@ export interface Roles {
   particles: string[];
   playerSpawn: string;
   backgroundTiles: string[];
+  /** The sky picture behind everything (an `image` entry with `fillBelow`, see BackgroundView). */
+  sky: string;
   obstacleTileset: string;
   pillarSkins: Record<string, PillarSkinDef>;
   groundTiles: { top: [number, number]; fill: [number, number] };
