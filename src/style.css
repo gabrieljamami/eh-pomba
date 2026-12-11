@@ -101,6 +101,8 @@ canvas#game {
 
 .modal {
   pointer-events: auto;
+  /* Over every other screen: it opens over the lobby and the race too. */
+  z-index: 5;
   background: rgba(42, 29, 26, 0.5);
 }
 
@@ -557,6 +559,13 @@ canvas#game {
   min-height: 0;
   height: 26px;
 }
+/* The lobby's settings button: at the right end of the bottom row. */
+.bottom-row .end {
+  margin-left: auto;
+}
+.race-corner {
+  gap: 0;
+}
 .hint,
 .status {
   display: flex;
@@ -607,6 +616,11 @@ canvas#game {
 }
 .reduced .bar {
   transition: none;
+}
+/* Results: the big green VOLTAR À SALA at the bottom. */
+.results-back {
+  padding: 5px 12px;
+  white-space: nowrap;
 }
 .spectate-row {
   justify-content: space-between;

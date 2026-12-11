@@ -40,6 +40,8 @@ export interface SettingsData {
   sfx: boolean;
   haptics: boolean;
   showHaptics: boolean;
+  /** Assist mode only applies to solo runs: hidden while in a room. */
+  showAssist: boolean;
   reducedMotion: boolean;
   assist: boolean;
   hazardOutline: boolean;
@@ -118,6 +120,9 @@ export class Ui {
   private settings: HTMLDivElement;
   private gameOver: HTMLDivElement;
   private paused: HTMLDivElement;
+  /** The settings button during a solo run (top-left). */
+  private runSettings: HTMLDivElement;
+  private runSettingsKey = '';
   private rotate: HTMLDivElement;
   private tap: HTMLDivElement;
   private debug: HTMLDivElement;
@@ -134,11 +139,12 @@ export class Ui {
     this.charSelect = el('div', 'screen', this.root);
     this.settings = el('div', 'screen modal', this.root);
     this.gameOver = el('div', 'screen', this.root);
+    this.runSettings = el('div', 'screen', this.root);
     this.paused = el('div', 'screen dim', this.root);
     this.rotate = el('div', 'rotate', host);
     this.tap = el('div', 'tapicon', this.root);
     this.debug = el('div', 'debug', host);
-    for (const s of [this.title, this.charSelect, this.settings, this.gameOver, this.paused]) s.hidden = true;
+    for (const s of [this.title, this.charSelect, this.settings, this.gameOver, this.runSettings, this.paused]) s.hidden = true;
     this.rotate.hidden = true;
     this.tap.hidden = true;
     this.debug.hidden = true;
@@ -373,7 +379,7 @@ export class Ui {
       ['sfx', pt.sfx, d.sfx],
       ...(d.showHaptics ? [['haptics', pt.haptics, d.haptics] as [SettingKey, string, boolean]] : []),
       ['reducedMotion', pt.reducedMotion, d.reducedMotion],
-      ['assist', pt.assist, d.assist],
+      ...(d.showAssist ? [['assist', pt.assist, d.assist] as [SettingKey, string, boolean]] : []),
       ['hazardOutline', pt.hazardOutline, d.hazardOutline],
     ];
     // Panel inner width minus padding, checkbox and gap, in 2× glyphs.
@@ -406,6 +412,17 @@ export class Ui {
 
   hideSettings(): void {
     this.settings.hidden = true;
+  }
+
+  /** The settings button at the top-left during a solo run, `y` lp from the play top (null hides it). */
+  showRunSettings(y: number | null): void {
+    const key = y === null ? '' : String(y);
+    if (key === this.runSettingsKey) return;
+    this.runSettingsKey = key;
+    const g = this.runSettings;
+    g.hidden = y === null;
+    if (y === null) return g.replaceChildren();
+    g.replaceChildren(this.at(this.packButton('settings', 1, pt.a11y.settings, this.h.openSettings, g), 4, y));
   }
 
   // -------------------------------------------------------------------------

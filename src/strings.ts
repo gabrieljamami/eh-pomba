@@ -78,6 +78,8 @@ export const pt = {
   },
   micDenied: 'PERMITA O MICROFONE NAS CONFIGURAÇÕES',
   micUnavailable: 'MICROFONE INDISPONÍVEL',
+  /** The WhatsApp invite button, when no app took the link. */
+  noWhatsapp: 'WHATSAPP NÃO ENCONTRADO',
   watching: 'ASSISTINDO',
   nextRound: 'VOCÊ JOGA NA PRÓXIMA',
   joined: 'ENTROU',

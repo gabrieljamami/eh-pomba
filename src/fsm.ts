@@ -50,7 +50,7 @@ const GO_MS = 700;
 /** Results: the first chart row shows after this, then one row a second from the last place up. */
 const REVEAL_START_MS = 500;
 const REVEAL_STEP_MS = 1000;
-/** Results: how long the winner celebrates before the play-again vote shows. */
+/** Results: how long the confetti falls over the winner (the results then stay until VOLTAR À SALA). */
 const CELEBRATE_MS = 3000;
 /** Results: confetti over the winner this often while celebrating. */
 const CONFETTI_EVERY_MS = 600;
@@ -58,10 +58,18 @@ const CONFETTI_EVERY_MS = 600;
 const RESULTS_AFTER_WATCH_MS = 800;
 /** Room players who join mid-race: "NAME ENTROU" shows this long. */
 const JOIN_TOAST_MS = 2500;
-/** Where the mic messages (permission denied, no mic) show, lp from the play top. */
+/** Where the lobby's messages (mic denied, no mic, no WhatsApp) show, lp from the play top. */
 const MIC_TOAST_Y = 150;
+/** WhatsApp invite: how long the page waits to be left for WhatsApp before saying it wasn't found. */
+const WHATSAPP_WAIT_MS = 1500;
 
 const MAX_STEPS = 5;
+
+/** A phone or tablet (iPadOS says it is a Mac, but has touch): WhatsApp is an app there. */
+function isPhone(): boolean {
+  const ua = navigator.userAgent;
+  return /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
 
 export interface RunResult {
   score: number;
@@ -104,6 +112,11 @@ export class Game {
   private charIndex = 0;
   private swipeX: number | null = null;
   private landscape = false;
+  /**
+   * The settings panel open over another screen (a solo run, the room menu, the lobby, a race):
+   * the state stays as it was. From the title it is the 'settings' state instead.
+   */
+  private settingsOver = false;
   private hiddenAt = 0;
   /** Voice chat: a mic change (permission prompt) is in progress. */
   private micBusy = false;
@@ -208,6 +221,7 @@ export class Game {
       toggleMic: () => this.toggleMic(),
       setMode: (mode) => this.session?.setMode(mode),
       setTeam: (team, id) => this.session?.setTeam(team, id),
+      settings: () => this.openSettings(),
     });
     stage.onResize((l) => this.onLayout(l));
     this.applyAudioSettings();
@@ -264,9 +278,15 @@ export class Game {
     else if (this.state === 'mpMenu') this.showMpMenuUi();
     else if (this.state === 'lobby' && this.session) this.mpUi.showLobby(this.lobbyData());
     else if (this.state === 'podium') this.showPodiumUi();
+    if (this.settingsOver) this.showSettingsUi();
   }
 
   private set(state: State): void {
+    // A new screen closes the settings panel opened over the last one (e.g. the race starts).
+    if (this.settingsOver) {
+      this.settingsOver = false;
+      this.ui.hideSettings();
+    }
     this.state = state;
     this.stateMs = 0;
     document.documentElement.dataset.state = state;
@@ -333,21 +353,36 @@ export class Game {
     } else if (this.state === 'charSelect') this.showCharSelectUi();
   }
 
+  /** From the title, the settings screen; elsewhere the panel over the screen (a solo run pauses first). */
   private openSettings(): void {
-    this.set('settings');
+    if (this.state === 'title') this.set('settings');
+    else {
+      this.toPaused();
+      // A resume countdown under the panel would start the run with the panel still open.
+      if (this.state === 'paused' && this.countdownMs >= 0) {
+        this.countdownMs = -1;
+        this.ui.showPaused(null);
+      }
+      this.settingsOver = true;
+    }
     this.showSettingsUi();
   }
 
   private showSettingsUi(): void {
     const s = this.save.data.settings;
     this.ui.showSettings({
-      music: s.music, sfx: s.sfx, haptics: s.haptics, showHaptics: 'vibrate' in navigator,
+      music: s.music, sfx: s.sfx, haptics: s.haptics, showHaptics: 'vibrate' in navigator, showAssist: !this.session,
       reducedMotion: this.reducedMotion, assist: s.assist, hazardOutline: s.hazardOutline, volume: s.volume,
     });
   }
 
+  /** Back to the title, or (over another screen) back to that screen: a paused run waits for a tap. */
   private closeSettings(): void {
     this.ui.hideSettings();
+    if (this.settingsOver) {
+      this.settingsOver = false;
+      return;
+    }
     this.set('title');
     this.showTitleUi();
   }
@@ -633,8 +668,8 @@ export class Game {
         this.menuCode = s.code;
         this.knownIds = new Set(s.room?.players.map((p) => p.id) ?? []);
         // Mid-race the session delivers the race as a 'start' once its clock is synced (the
-        // menu shows CONECTANDO... until then).
-        if (s.room?.phase !== 'racing') this.toLobby();
+        // menu shows CONECTANDO... until then). A reconnect on the results screen stays there.
+        if (s.room?.phase !== 'racing' && this.state !== 'podium') this.toLobby();
         break;
       case 'room':
         if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
@@ -729,11 +764,33 @@ export class Game {
     }
   }
 
-  /** WhatsApp with the invite typed in: its wa.me link opens the app (or WhatsApp Web), in a new tab so the room stays open. */
+  /**
+   * WhatsApp with the invite typed in. On a phone, the app's own `whatsapp://` link switches
+   * straight to it (a wa.me link in a new tab only got there when WhatsApp was already open: the
+   * browser showed wa.me's page instead). The page stays loaded behind it, so the room stays open.
+   * If nothing took the link (no WhatsApp), a message says so. On a computer, wa.me in a new tab
+   * (WhatsApp Desktop or WhatsApp Web).
+   */
   private whatsappRoom(): void {
     const text = this.inviteText();
     if (!text) return;
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    const msg = encodeURIComponent(text);
+    if (!isPhone()) {
+      window.open(`https://wa.me/?text=${msg}`, '_blank', 'noopener');
+      return;
+    }
+    let left = false;
+    const onHide = () => {
+      if (document.hidden) left = true;
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onHide);
+    location.href = `whatsapp://send?text=${msg}`;
+    setTimeout(() => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onHide);
+      if (!left && !document.hidden && this.state === 'lobby') this.mpUi.toast(pt.noWhatsapp, MIC_TOAST_Y, 3500);
+    }, WHATSAPP_WAIT_MS);
   }
 
   private toMpCountdown(
@@ -928,7 +985,8 @@ export class Game {
 
   /**
    * The results screen: chart rows from the last place up (one a second), then the winner
-   * celebrating for CELEBRATE_MS, then back to the room's lobby (VOLTAR À SALA goes sooner).
+   * celebrating (confetti for CELEBRATE_MS). The results stay until the player taps VOLTAR À
+   * SALA: nobody misses them, and the next race can't start without them (everyone must be ready).
    */
   private toPodium(): void {
     this.set('podium');
@@ -979,10 +1037,10 @@ export class Game {
   }
 
   /** When the winner shows and when the screen goes back to the room (ms on the results screen). */
-  private revealTimes(): { winner: number; done: number } {
+  private revealTimes(): { winner: number; confettiEnd: number } {
     const losers = this.ranking.filter((r) => r.place > 1).length;
     const winner = REVEAL_START_MS + losers * REVEAL_STEP_MS;
-    return { winner, done: winner + CELEBRATE_MS };
+    return { winner, confettiEnd: winner + CELEBRATE_MS };
   }
 
   private revealAt(t: number): RevealState {
@@ -992,10 +1050,9 @@ export class Game {
     return { rows, winner: t >= winner };
   }
 
-  /** Results screen, every frame: the reveal steps, their sounds and confetti, then the room. */
+  /** Results screen, every frame: the reveal steps, their sounds and the confetti. */
   private framePodium(dt: number): void {
     const t = this.stateMs;
-    if (t >= this.revealTimes().done) return this.toLobby();
     const r = this.revealAt(t);
     const was = this.reveal;
     if (r.rows !== was.rows || r.winner !== was.winner) {
@@ -1008,7 +1065,7 @@ export class Game {
         this.confettiMs = CONFETTI_EVERY_MS;
       } else if (r.rows !== was.rows) this.sound.play('ui_tap');
     }
-    if (r.winner) {
+    if (r.winner && t < this.revealTimes().confettiEnd) {
       this.confettiMs += dt;
       if (this.confettiMs >= CONFETTI_EVERY_MS) {
         this.confettiMs = 0;
@@ -1161,7 +1218,8 @@ export class Game {
     this.lastNow = now;
     this.fps += (1000 / Math.max(1, dt) - this.fps) * 0.05;
     this.stateMs += dt;
-    const anyPress = this.state !== 'playing' && this.state !== 'mpRacing' ? this.input.consumeUpTo(now) : false;
+    // Presses under the settings panel (keys) are dropped: they must not start or resume a run.
+    const anyPress = (this.state !== 'playing' && this.state !== 'mpRacing' ? this.input.consumeUpTo(now) : false) && !this.settingsOver;
     let alpha = 1;
     let frozen = false;
 
@@ -1331,6 +1389,9 @@ export class Game {
     if (this.state === 'ready' || this.state === 'playing' || this.state === 'paused' || this.state === 'crashing') {
       this.hud.draw(d, v, w.score, this.ui.safeTopLp(), this.reducedMotion);
     }
+    // The settings button at the top-left of a solo run (it pauses the run).
+    const soloRun = this.state === 'ready' || this.state === 'playing' || this.state === 'paused';
+    this.ui.showRunSettings(soloRun ? this.hudTop() : null);
     // Multiplayer: every racer's name (green alive, grey dead), your score under them.
     // While watching, the score is the watched player's.
     if (mpRun && this.race) {

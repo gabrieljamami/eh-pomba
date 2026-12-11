@@ -2,7 +2,7 @@
  * Multiplayer screens (GDD §9): the room menu (name, create, join by code), the lobby
  * (code and invite, players, chat, character, ready, start, kick; team rooms: each player's team),
  * the countdown, the spectate bar, and the results (a bar chart revealed from last place, then the
- * winner; team rooms: the winning team and both totals).
+ * winner; team rooms: the winning team and both totals), which stay until VOLTAR À SALA.
  * Built from the Ui building blocks, laid out in lp on the 384 lp play height (the `at`
  * helper adds topExtra). Screens with text fields are built once and then updated in parts,
  * so a room update never closes the phone keyboard or loses what is being typed. The voice-chat
@@ -39,6 +39,8 @@ export interface MpHandlers {
   setMode(mode: Mode): void;
   /** Team rooms, in the lobby: join `team`, or (host) move player `id` there. */
   setTeam(team: Team, id?: string): void;
+  /** The settings panel (room menu, lobby, race). */
+  settings(): void;
 }
 
 export interface MenuData {
@@ -315,6 +317,8 @@ export class MpUi {
     this.ui.at(this.menuStatus, 'center', 228);
     const back = this.ui.packButton('back', 2, pt.a11y.home, this.h.back, m);
     Object.assign(back.style, { position: 'absolute', left: '6px', bottom: 'calc(6px + var(--safe-bottom))' });
+    const settings = this.ui.packButton('settings', 2, pt.a11y.settings, this.h.settings, m);
+    Object.assign(settings.style, { position: 'absolute', right: '6px', bottom: 'calc(6px + var(--safe-bottom))' });
     this.setMenuStatus(d.busy, d.error);
   }
 
@@ -544,6 +548,7 @@ export class MpUi {
     ready.setAttribute('aria-pressed', String(d.ready));
     if (d.ready) ready.prepend(sized(iconCanvas('tick'), 1));
     if (d.isHost) this.ui.textButton(pt.start, this.h.start, p.buttons, { scale: 1, disabled: !d.canStart, variant: 'go' });
+    this.ui.packButton('settings', 2, pt.a11y.settings, this.h.settings, p.buttons).classList.add('end');
   }
 
   /** The invite button says "COPIADO!" with a tick for a moment (the link went to the clipboard). */
@@ -609,7 +614,7 @@ export class MpUi {
     }
   }
 
-  /** The mic button at the left during a race, `y` lp from the play top (null hides it). */
+  /** The mic and settings buttons at the left during a race, `y` lp from the play top (null hides them). */
   showMicButton(on: boolean | null, y = 0): void {
     const key = on === null ? '' : `${on}|${y}`;
     if (key === this.micRaceKey) return;
@@ -617,9 +622,10 @@ export class MpUi {
     const g = this.micRace;
     g.hidden = on === null;
     if (on === null) return g.replaceChildren();
-    const slot = el('span', 'row');
-    this.micButton(slot, on);
-    g.replaceChildren(this.ui.at(slot, 4, y));
+    const row = el('div', 'row race-corner');
+    this.micButton(el('span', 'row', row), on);
+    this.ui.packButton('settings', 1, pt.a11y.settings, this.h.settings, row);
+    g.replaceChildren(this.ui.at(row, 4, y));
   }
 
   /**
@@ -761,9 +767,10 @@ export class MpUi {
         line(pt.vaquinha.drainer, `${names(d.ranking.filter((r) => used(r) === most))} (${most})`);
       }
     }
-    // Back to the room now (it goes back by itself after the winner's celebration).
-    const back = this.ui.textButton(pt.backToRoom, this.h.toRoom, g, { scale: 1 });
-    Object.assign(back.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: 'calc(4px + var(--safe-bottom))' });
+    // Back to the room: the results stay until then, so this is the screen's one big button.
+    const back = this.ui.textButton(pt.backToRoom, this.h.toRoom, g, { variant: 'go' });
+    back.classList.add('results-back');
+    Object.assign(back.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: 'calc(8px + var(--safe-bottom))' });
 
     this.resultsParts = { rows, winner, awards };
     this.setReveal(reveal);
