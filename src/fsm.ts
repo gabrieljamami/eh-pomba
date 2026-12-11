@@ -40,6 +40,11 @@ export type State =
 const STATE_EVERY_TICKS = 4;
 /** Other players are drawn as black shadows at this opacity. */
 const SHADOW_ALPHA = 0.55;
+/**
+ * A character inside a picture (Ze Rafael's elevator) would be a black box as a shadow, so it is
+ * drawn in its own colours, this faint.
+ */
+const FRAMED_SHADOW_ALPHA = 0.35;
 /** How long "JÁ!" shows after the countdown. */
 const GO_MS = 700;
 /** Results: the first chart row shows after this, then one row a second from the last place up. */
@@ -1044,7 +1049,8 @@ export class Game {
       if (!watching) {
         const x = Math.round(PLAYER_X + race.remoteOffset(r, now, myTick));
         if (x < -40 || x > this.stage.layout.viewW + 40) continue;
-        rv.view.draw(cp, x, y, pos?.vy ?? 0, { layer: L.player - 0.5, alpha: SHADOW_ALPHA, tint: 0x000000 });
+        const look = rv.view.framed ? { alpha: FRAMED_SHADOW_ALPHA } : { alpha: SHADOW_ALPHA, tint: 0x000000 };
+        rv.view.draw(cp, x, y, pos?.vy ?? 0, { layer: L.player - 0.5, ...look });
       } else if (r.id === race.watchId) {
         rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0);
         if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12, r.team);

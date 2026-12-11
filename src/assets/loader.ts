@@ -20,6 +20,11 @@ export interface Entry {
   /** Character frames: lp per texel on each axis (native-resolution art). */
   lpPerTexelX?: number;
   lpPerTexelY?: number;
+  /**
+   * Character frames drawn inside a picture (Ze Rafael's elevator): texel rows between the frame's
+   * feet row and the character's feet. The frame is lowered by that much.
+   */
+  feetTexels?: number;
 }
 
 export interface Sheet {

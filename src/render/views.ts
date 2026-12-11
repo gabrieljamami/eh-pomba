@@ -206,6 +206,8 @@ interface Anim {
   /** lp per texel on each axis (1 for the 64 × 64 move frames). */
   kx: number;
   ky: number;
+  /** Texel rows the frame hangs below the feet line (a picture around the character). */
+  feet: number;
 }
 
 export interface CharacterArt {
@@ -215,7 +217,7 @@ export interface CharacterArt {
   jump: Anim | null;
   fall: Anim | null;
   hit: Anim | null;
-  dazed: { frame: Frame; kx: number; ky: number };
+  dazed: { frame: Frame; kx: number; ky: number; feet: number };
 }
 
 export function loadCharacterArt(assets: Assets, def: CharacterDef): CharacterArt {
@@ -226,16 +228,16 @@ export function loadCharacterArt(assets: Assets, def: CharacterDef): CharacterAr
     const frames = assets.frames(ref.key);
     return {
       frames, seq: ref.frames ?? frames.map((_, i) => i), fps: ref.fps ?? assets.defaultFps,
-      kx: e.lpPerTexelX ?? 1, ky: e.lpPerTexelY ?? 1,
+      kx: e.lpPerTexelX ?? 1, ky: e.lpPerTexelY ?? 1, feet: e.feetTexels ?? 0,
     };
   };
   const idle = anim(set.idle)!;
   const dz = set.dazed;
-  let dazed = { frame: idle.frames[0], kx: idle.kx, ky: idle.ky };
+  let dazed = { frame: idle.frames[0], kx: idle.kx, ky: idle.ky, feet: idle.feet };
   if (dz && assets.has(dz.key) && assets.isLoaded(dz.key)) {
     const e = assets.entry(dz.key);
     const f = assets.frames(dz.key)[dz.frame];
-    if (f) dazed = { frame: f, kx: e.lpPerTexelX ?? 1, ky: e.lpPerTexelY ?? 1 };
+    if (f) dazed = { frame: f, kx: e.lpPerTexelX ?? 1, ky: e.lpPerTexelY ?? 1, feet: e.feetTexels ?? 0 };
   }
   return {
     def, idle, dazed,
@@ -282,6 +284,11 @@ export class PlayerView {
 
   setCharacter(art: CharacterArt): void {
     this.art = art;
+  }
+
+  /** The character is drawn inside a picture (its frames hang below the feet line). */
+  get framed(): boolean {
+    return this.art.idle.feet > 0;
   }
 
   setMode(m: PlayerMode): void {
@@ -401,7 +408,7 @@ export class PlayerView {
     // Frames keep one empty texel row under the feet.
     const feet = cy + FEET_DY * zoom;
     const left = Math.round((x - w / 2) * s) / s;
-    const top = Math.round((feet + dy / s - h) * s) / s;
+    const top = Math.round((feet + ((1 + anim.feet) * dy) / s - h) * s) / s;
     p.draw.sprite(layer, f, left + w / 2, top + h / 2, {
       w, h, sx, sy,
       rot: Math.round(rot) * DEG,
@@ -413,8 +420,8 @@ export class PlayerView {
 
   /** The top of the head in lp (for markers above the character), at zoom 1. */
   headTop(y: number): number {
-    const f = this.art.idle.frames[0];
-    return y + FEET_DY - f.h * this.art.idle.ky;
+    const a = this.art.idle;
+    return y + FEET_DY - (a.frames[0].h - a.feet) * a.ky;
   }
 }
 

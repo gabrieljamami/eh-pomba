@@ -2505,17 +2505,18 @@
             "w": 688,
             "h": 801
           },
-          "note": "Transparent background; bounds is the elevator with Ze inside. Ze Rafael is drawn inside an elevator in every pose, and the elevator is part of the sprite (decided by the creator, 2026-12-10). The grid samples every 14.3 px so the elevator is ~56 texels tall (Ze ~19). His shirt's club-like shield crest was repainted as a plain white star (2026-12-10)",
+          "note": "Transparent background; bounds is the elevator with Ze inside. Ze Rafael is drawn inside an elevator in every pose; the elevator is a picture around a normal player (the creator, 2026-12-10): Ze is sized like the others and the elevator is drawn bigger around him, over the pillars, with the usual hitbox. Clean 4 px art-pixel grid; the grid samples every second art pixel (each cell's inner half is one art pixel), so Ze is ~57 texels tall and the elevator ~100. feetInset: source px from the bounds' bottom up to his shoes. His shirt's club-like shield crest was repainted as a plain white star (2026-12-10)",
           "grid": {
             "x": {
-              "p": 14.3,
-              "origin": 0
+              "p": 8,
+              "origin": 1.89
             },
             "y": {
-              "p": 14.3,
-              "origin": 0
+              "p": 8,
+              "origin": 2.21
             }
-          }
+          },
+          "feetInset": 86
         },
         "moves": {
           "path": "pixel-adventure/Main Characters/custom characters/ze rafael/running.png",
@@ -2572,17 +2573,18 @@
               "h": 193
             }
           ],
-          "note": "8 running poses (Ze running inside the elevator), one opaque blob each. Ze Rafael is drawn inside an elevator in every pose, and the elevator is part of the sprite (decided by the creator, 2026-12-10). Sampled every 3.45 px so the elevator is ~56 texels tall and fits the 64 x 64 frame (Ze ~27)",
+          "note": "8 running poses (Ze running inside the elevator), one opaque blob each. AI art with no clean pixel grid: sampled every 2 px so Ze is ~55 texels tall like the others (the elevator ~97). feetInset: source px from the box bottom up to his feet",
           "grid": {
             "x": {
-              "p": 3.45,
+              "p": 2,
               "origin": 0
             },
             "y": {
-              "p": 3.45,
+              "p": 2,
               "origin": 0
             }
-          }
+          },
+          "feetInset": 20
         },
         "crashing": {
           "path": "pixel-adventure/Main Characters/custom characters/ze rafael/crashing.png",
@@ -2627,74 +2629,84 @@
               "h": 192
             }
           ],
-          "note": "6 crash poses, each in a (wider) elevator: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling, 5 dizzy, 6 sitting dazed (with stars). Sampled at the moves sheet's 3.45 px, so crash texels are 1 lp",
+          "note": "6 crash poses, each in a (wider) elevator: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling, 5 dizzy, 6 sitting dazed (with stars). Sampled at the moves sheet's 2 px, so crash texels are 1 lp",
           "grid": {
             "x": {
-              "p": 3.45,
+              "p": 2,
               "origin": 0
             },
             "y": {
-              "p": 3.45,
+              "p": 2,
               "origin": 0
             }
-          }
+          },
+          "feetInset": 20
+        },
+        "frameSize": {
+          "w": 88,
+          "h": 102
         },
         "custom": true,
         "sprites": {
           "idle": {
-            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Idle (64x64).png",
-            "width": 64,
-            "height": 64,
-            "frameWidth": 64,
-            "frameHeight": 64,
+            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Idle (88x102).png",
+            "width": 88,
+            "height": 102,
+            "frameWidth": 88,
+            "frameHeight": 102,
             "type": "animation",
             "frames": 1,
             "lpPerTexelX": 1,
-            "lpPerTexelY": 1
+            "lpPerTexelY": 1,
+            "feetTexels": 11
           },
           "doubleJump": {
-            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Double Jump (64x64).png",
-            "width": 128,
-            "height": 64,
-            "frameWidth": 64,
-            "frameHeight": 64,
+            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Double Jump (88x102).png",
+            "width": 176,
+            "height": 102,
+            "frameWidth": 88,
+            "frameHeight": 102,
             "type": "animation",
             "frames": 2,
             "lpPerTexelX": 1,
-            "lpPerTexelY": 1
+            "lpPerTexelY": 1,
+            "feetTexels": 10
           },
           "jump": {
-            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Jump (64x64).png",
-            "width": 64,
-            "height": 64,
-            "frameWidth": 64,
-            "frameHeight": 64,
+            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Jump (88x102).png",
+            "width": 88,
+            "height": 102,
+            "frameWidth": 88,
+            "frameHeight": 102,
             "type": "animation",
             "frames": 1,
             "lpPerTexelX": 1,
-            "lpPerTexelY": 1
+            "lpPerTexelY": 1,
+            "feetTexels": 10
           },
           "fall": {
-            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Fall (64x64).png",
-            "width": 64,
-            "height": 64,
-            "frameWidth": 64,
-            "frameHeight": 64,
+            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Fall (88x102).png",
+            "width": 88,
+            "height": 102,
+            "frameWidth": 88,
+            "frameHeight": 102,
             "type": "animation",
             "frames": 1,
             "lpPerTexelX": 1,
-            "lpPerTexelY": 1
+            "lpPerTexelY": 1,
+            "feetTexels": 10
           },
           "crash": {
-            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Crash (60x58).png",
-            "width": 240,
-            "height": 58,
-            "frameWidth": 60,
-            "frameHeight": 58,
+            "path": "pixel-adventure/Main Characters/custom characters/ze rafael/game/Crash (100x98).png",
+            "width": 400,
+            "height": 98,
+            "frameWidth": 100,
+            "frameHeight": 98,
             "type": "animation",
             "frames": 4,
             "lpPerTexelX": 1,
-            "lpPerTexelY": 1
+            "lpPerTexelY": 1,
+            "feetTexels": 10
           },
           "note": "Generated by tools/make_custom_sprites.mjs: one texel per source art pixel, sampled on the detected grid. idle = normal only, doubleJump = poses 3-4, jump = 4, fall = 5, crash = crash poses 3-6 (impact, dizzy, dizzy, dazed). Drawn bottom-centre anchored (feet on the second-to-last row), each texel lpPerTexelX × lpPerTexelY lp, rounded to whole device pixels"
         }
