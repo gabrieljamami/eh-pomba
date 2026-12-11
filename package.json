@@ -11,7 +11,8 @@
     "test:fairness": "node tools/fairness.mjs",
     "sprites": "node tools/make_custom_sprites.mjs",
     "server:dev": "wrangler dev --config server/wrangler.toml --port 8787",
-    "server:deploy": "wrangler deploy --config server/wrangler.toml"
+    "server:deploy": "wrangler deploy --config server/wrangler.toml",
+    "dove": "node tools/make_dove.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

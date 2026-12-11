@@ -87,6 +87,10 @@ export interface Roles {
   backgroundTiles: string[];
   /** The sky picture behind everything (an `image` entry with `fillBelow`, see BackgroundView). */
   sky: string;
+  /** The logo: the pair of doves in one picture (2 frames, wings out of phase): the title screen. */
+  dove: string;
+  /** One dove (2 frames: wings up, wings down): the pair crossing the sky, as part of the scenery. */
+  doveFar: string;
   obstacleTileset: string;
   pillarSkins: Record<string, PillarSkinDef>;
   groundTiles: { top: [number, number]; fill: [number, number] };

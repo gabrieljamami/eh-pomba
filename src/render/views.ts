@@ -55,6 +55,28 @@ const SKY_SCALE = 3;
 /** The sky moves at this fraction of the world's speed (far away: slowly, as the players go). */
 const SKY_PARALLAX = 0.08;
 
+/**
+ * The doves crossing the sky (scenery, behind the pillars): a pair, now and then, far away: the
+ * small far dove (`roles.doveFar`) with chunky texels (FAR_DOVE_SCALE lp each) and a soft outline,
+ * flapping lazily. They fly right at FAR_DOVE_SPEED while the world goes by at FAR_DOVE_PARALLAX of
+ * its speed (far, so slowly), so they drift back across the screen during a run and fly on ahead
+ * when it stops. Render-only (Math.random is fine here).
+ */
+const FAR_DOVE_SCALE = 2;
+const FAR_DOVE_SPEED = 6; // lp/s
+const FAR_DOVE_PARALLAX = 0.3;
+const FAR_DOVE_FLAP_MS = 220;
+/** The title doves' wing frame lasts this long. */
+export const DOVE_FLAP_MS = 200;
+/** The follower flies this far behind and below the leader (lp): 9 × 4 texels, as in the logo. */
+const DOVE_FOLLOW_X = 18, DOVE_FOLLOW_Y = 8;
+/** Waits before a pair crosses: the first one, then between crossings (ms, random in the range). */
+const DOVE_FIRST_WAIT: [number, number] = [2000, 5000];
+const DOVE_WAIT: [number, number] = [6000, 14000];
+/** The band of sky they cross, lp from the play top. */
+const DOVE_Y: [number, number] = [28, 140];
+const between = ([a, b]: [number, number]) => a + Math.random() * (b - a);
+
 export class BackgroundView {
   private sky: Frame;
   /** The colour under the sky picture, for views taller than it. */
@@ -64,6 +86,9 @@ export class BackgroundView {
   private lastScroll: number | null = null;
   private groundTop: Frame;
   private groundFill: Frame;
+  private dove: Frame[];
+  /** The crossing pair: the leader's top-left (lp), or waiting `waitMs` until the next one. */
+  private flock = { active: false, x: 0, y: 0, waitMs: between(DOVE_FIRST_WAIT), t: 0 };
 
   constructor(assets: Assets) {
     this.sky = assets.frames(assets.roles.sky)[0];
@@ -72,10 +97,11 @@ export class BackgroundView {
     const g = assets.roles.groundTiles;
     this.groundTop = assets.tile(assets.roles.obstacleTileset, g.top[0], g.top[1]);
     this.groundFill = assets.tile(assets.roles.obstacleTileset, g.fill[0], g.fill[1]);
+    this.dove = assets.frames(assets.roles.doveFar);
   }
 
   /** scroll is the world scroll in lp (the menus' ground scroll included). */
-  draw(d: Draw2D, v: ViewCtx, _dtMs: number, scroll: number): void {
+  draw(d: Draw2D, v: ViewCtx, dtMs: number, scroll: number): void {
     // The sky follows the world's forward steps only: a new run resets the scroll, and the sky
     // must not jump back with it.
     const ds = this.lastScroll === null ? 0 : scroll - this.lastScroll;
@@ -91,6 +117,7 @@ export class BackgroundView {
       if (x + tw > 0) d.spriteTL(L.sky, this.sky, x, top, { scale: SKY_SCALE, flipX: n % 2 === 1 });
     }
     if (top + th < GROUND_Y) d.rect(L.sky, 0, top + th, v.viewW, GROUND_Y - top - th, this.skyFill);
+    this.drawDoves(d, v, dtMs, ds > 0 && ds < 64 ? ds : 0);
     // Ground: grass row + dirt fill to the bottom of the view.
     const off = -(Math.round(scroll) % 16);
     if (v.hazardOutline) {
@@ -102,6 +129,38 @@ export class BackgroundView {
       d.spriteTL(L.ground, this.groundTop, x, GROUND_Y);
       for (let y = GROUND_Y + 16; y < bottom; y += 16) d.spriteTL(L.ground, this.groundFill, x, y);
     }
+  }
+
+  /** The pair of far doves crossing the sky: moves, flaps and draws it; `ds` is this frame's world scroll. */
+  private drawDoves(d: Draw2D, v: ViewCtx, dtMs: number, ds: number): void {
+    const f = this.flock;
+    const slow = v.reducedMotion ? 0.5 : 1;
+    const vx = (FAR_DOVE_SPEED * dtMs) / 1000 * slow - ds * FAR_DOVE_PARALLAX;
+    const fw = this.dove[0].w * FAR_DOVE_SCALE;
+    const left = -DOVE_FOLLOW_X - fw; // the pair's extent around the leader's x
+    if (!f.active) {
+      f.waitMs -= dtMs;
+      if (f.waitMs > 0) return;
+      // In from the side they are heading to: the right while the world goes by, else the left.
+      f.active = true;
+      f.x = vx < 0 ? v.viewW - left : -fw;
+      f.y = Math.round(between(DOVE_Y));
+      f.t = 0;
+    }
+    f.x += vx;
+    f.t += dtMs;
+    if (f.x + fw < left || f.x + left > v.viewW + fw) {
+      f.active = false;
+      f.waitMs = between(DOVE_WAIT);
+      return;
+    }
+    const flap = FAR_DOVE_FLAP_MS / slow;
+    const bob = (phase: number) => (v.reducedMotion ? 0 : Math.round(Math.sin(f.t / 700 + phase)) * FAR_DOVE_SCALE);
+    const frame = (phase: number) => this.dove[Math.floor(f.t / flap + phase) % 2];
+    const x = Math.round(f.x);
+    const o = { scale: FAR_DOVE_SCALE };
+    d.spriteTL(L.clouds, frame(1), x - DOVE_FOLLOW_X, f.y + DOVE_FOLLOW_Y + bob(2), o);
+    d.spriteTL(L.clouds, frame(0), x, f.y + bob(0), o);
   }
 }
 

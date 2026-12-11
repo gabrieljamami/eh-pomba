@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /** The settings lines of a wrangler.toml (no comments or blank lines). */
@@ -31,9 +31,13 @@ describe('static site build', () => {
       for (const s of [c.normal, c.moves, c.crashing]) expect(dropped).toContain(s.path);
     }
     expect(dropped).toContain(index.images.background.skySource.path);
-    // ...and nothing the game loads (the generated frames, the sky) is.
+    // ...and the creator's logo picture (the dove's reference)...
+    const logo = 'pixel-adventure/logo';
+    if (existsSync(`assets/${logo}`)) expect(dropped).toContain(logo);
+    // ...and nothing the game loads (the generated frames, the sky, the dove) is.
     expect(dropped.some((p) => p.includes('/game'))).toBe(false);
     expect(dropped).not.toContain(index.images.background.sky.path);
-    expect(dropped.every((p) => p.startsWith(chars) || p === index.images.background.skySource.path)).toBe(true);
+    expect(dropped.some((p) => index.images.other.dove.path.startsWith(p))).toBe(false);
+    expect(dropped.every((p) => p.startsWith(chars) || p === index.images.background.skySource.path || p === logo)).toBe(true);
   });
 });

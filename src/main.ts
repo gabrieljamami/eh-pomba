@@ -23,6 +23,8 @@ async function boot(): Promise<void> {
   const r = assets.roles;
   const keys = [
     r.sky,
+    r.dove,
+    r.doveFar,
     r.obstacleTileset,
     r.playerSpawn,
     'traps.saw.on',

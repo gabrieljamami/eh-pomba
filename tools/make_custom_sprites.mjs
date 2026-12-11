@@ -4,7 +4,7 @@
 //
 // The source art is pixel art scaled up (~4.7 source px per art pixel on the moves sheets, 16 on
 // normal.png, ~3.4 on Bia's crash sheet, ~4.7 × 3.3 on Biel's). For each sheet the script:
-//   1. Bia's JPEGs: flood-fills near-white from the edge of each pose box only (white inside her
+//   1. JPEG sheets (Bia's earlier art): flood-fills near-white from the edge of each pose box only (white inside her
 //      outline stays), making it transparent. All poses: alpha thresholded at 128.
 //   2. Gives each opaque blob to the pose box holding most of it, so where boxes overlap (a hand or a
 //      flying briefcase reaching into the next pose) no pose picks up a neighbour's pixels.
@@ -20,7 +20,7 @@
 // Rerunning the script overwrites hand edits to these PNGs.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,7 +29,7 @@ const indexPath = path.join(assetsDir, 'assets.json');
 const index = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
 
 const FRAME = 64; // move frame size (texels = lp)
-const WHITE = 245; // flood-fill threshold for Bia's JPEG background
+const WHITE = 245; // flood-fill threshold for a JPEG sheet's white background
 
 async function loadRGBA(file) {
   const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -254,7 +254,7 @@ function ownedViews(img, boxes) {
   });
 }
 
-/** Prepares a sheet for native sampling: Bia's JPEG background is cut per pose box first. */
+/** Prepares a sheet for native sampling: a JPEG's white background is cut per pose box first. */
 function prepareSheet(img, boxes, jpeg) {
   if (!jpeg) return threshold(img);
   const copy = { data: Buffer.from(img.data), w: img.w, h: img.h };
@@ -311,11 +311,82 @@ async function nativePoses(node) {
   };
 }
 
+/**
+ * A slimmer build for one native pose, leaving the head as drawn: every row from the top of the
+ * shirt down is squeezed toward the shirt's centre column by `factor` (eased in over `ramp` rows
+ * so the shoulders do not step). The squeeze maps columns the same way on every row, so vertical
+ * lines stay straight; edges it leaves open get the pose's outline colour back. `colors` are the
+ * shirt's colours (hex), which find where the body starts.
+ */
+function slim(pose, { factor, colors, ramp = 4, crash = true }) {
+  const { data, w, h } = pose;
+  const ref = colors.map((c) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)));
+  const shirt = (i) => data[i + 3] >= 128 && ref.some(([r, g, b]) => Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) < 30);
+  // The body starts at the first of three rows that each hold at least 35% of the busiest row's
+  // shirt texels (darker hair shares some shirt colours, but not row after row); its centre is
+  // the mean of the shirt texels below.
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const xs = [];
+    for (let x = 0; x < w; x++) if (shirt((y * w + x) * 4)) xs.push(x);
+    rows.push(xs);
+  }
+  const most = Math.max(...rows.map((r) => r.length));
+  if (most < 3) return pose;
+  const full = (y) => (rows[y]?.length ?? 0) >= most * 0.35;
+  const y0 = rows.findIndex((r, y) => full(y) && full(y + 1) && full(y + 2));
+  const below = rows.slice(y0).flat();
+  const cx = below.reduce((t, x) => t + x, 0) / below.length + 0.5;
+  // The outline colour: the darkest opaque colour of the pose.
+  let dark = null, lum = 1e9;
+  for (let i = 0; i < data.length; i += 4) {
+    const l = data[i] + data[i + 1] + data[i + 2];
+    if (data[i + 3] >= 128 && l < lum) { lum = l; dark = [data[i], data[i + 1], data[i + 2]]; }
+  }
+  const out = Buffer.from(data);
+  const squeezed = new Uint8Array(w * h);
+  for (let y = y0; y < h; y++) {
+    const f = 1 - (1 - factor) * Math.min(1, (y - y0 + 1) / ramp);
+    for (let x = 0; x < w; x++) {
+      const src = Math.floor(cx + (x + 0.5 - cx) / f);
+      const o = (y * w + x) * 4;
+      if (src < 0 || src >= w) { out.fill(0, o, o + 4); continue; }
+      data.copy(out, o, (y * w + src) * 4, (y * w + src) * 4 + 4);
+      squeezed[y * w + x] = 1;
+    }
+  }
+  // Close the outline: a see-through texel beside a coloured (not outline) texel of the squeezed
+  // rows becomes outline.
+  const isDark = (i) => out[i] + out[i + 1] + out[i + 2] < lum + 90;
+  const add = [];
+  for (let y = y0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4;
+    if (out[o + 3] >= 128) continue;
+    for (const xx of [x - 1, x + 1]) {
+      if (xx < 0 || xx >= w || !squeezed[y * w + xx]) continue;
+      const i = (y * w + xx) * 4;
+      if (out[i + 3] >= 128 && !isDark(i)) { add.push(o); break; }
+    }
+  }
+  for (const o of add) { out[o] = dark[0]; out[o + 1] = dark[1]; out[o + 2] = dark[2]; out[o + 3] = 255; }
+  // Trim see-through columns at the sides, so frames() centres the new width.
+  let x0 = w, x1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (out[(y * w + x) * 4 + 3] >= 128) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+  return crop({ data: out, w, h }, { x: x0, y: 0, w: x1 - x0 + 1, h });
+}
+
 async function buildCharacter(name) {
   const node = index.images.mainCharacters[name];
   const out = path.join(assetsDir, path.dirname(node.moves.path), 'game');
   const rel = (f) => path.relative(assetsDir, path.join(out, f)).split(path.sep).join('/');
-  const { moves, crash, normal, gMoves, gCrash, gNormal } = await nativePoses(node);
+  let { moves, crash, normal, gMoves, gCrash, gNormal } = await nativePoses(node);
+  // A character drawn too broad for the cast sets `slim` in assets.json (see slim()).
+  if (node.slim) {
+    moves = moves.map((p) => slim(p, node.slim));
+    // The standing pose (idle) can take its own, usually stronger, squeeze: `idleFactor`.
+    normal = slim(normal, { ...node.slim, factor: node.slim.idleFactor ?? node.slim.factor });
+    if (node.slim.crash !== false) crash = crash.map((p) => slim(p, node.slim));
+  }
 
   // Move texels are 1 lp. normal.png has the same art-pixel size. The crash sheet shares the moves
   // sheet's canvas, so its texels are scaled by the grid ratio on each axis to match on screen. A
@@ -414,9 +485,14 @@ async function buildSky() {
   console.log(`sky: ${sky.w}x${sky.h}, fill below ${fillBelow} → ${rel}`);
 }
 
-const idle = {};
-for (const { id } of index.roles.characters) idle[id] = await buildCharacter(id);
-await buildIcons([idle.bia, idle.biel]);
-await buildSky();
-fs.writeFileSync(indexPath, JSON.stringify(index, null, 2) + '\n');
-console.log('assets.json updated');
+// Run directly (`npm run sprites`) it builds everything; imported, it only lends its helpers
+// (e.g. to find a sheet's art-pixel grid before editing the source art).
+export { loadRGBA, prepareSheet, sheetGrid };
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const idle = {};
+  for (const { id } of index.roles.characters) idle[id] = await buildCharacter(id);
+  await buildIcons([idle.bia, idle.biel]);
+  await buildSky();
+  fs.writeFileSync(indexPath, JSON.stringify(index, null, 2) + '\n');
+  console.log('assets.json updated');
+}

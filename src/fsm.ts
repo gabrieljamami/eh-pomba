@@ -16,14 +16,14 @@ import type { Draw2D } from './render/sprites';
 import type { Layout, Stage } from './render/stage';
 import {
   BackgroundView, CourseView, fullscreenRect, Hud, L, loadCharacterArt, NamesBar, Particles, PlayerView, rgb, TEAM_COLOR,
-  BODY_DY, FEET_DY, texelPx, type CharacterArt, type ViewCtx,
+  BODY_DY, DOVE_FLAP_MS, FEET_DY, texelPx, type CharacterArt, type ViewCtx,
 } from './render/views';
 import { VOLUME_STEPS, type SaveStore } from './save';
 import type { InputLog } from './sim/replay';
 import { createAutopilot } from './sim/bot';
 import { randomSeed } from './sim/rng';
 import { collides, createWorld, step, type WorldState } from './sim/world';
-import { Ui, type SettingKey } from './ui/ui';
+import { TITLE_DOVE_SCALE, TITLE_DOVE_Y, Ui, type SettingKey } from './ui/ui';
 import { MpRace, REMOTE_DELAY_TICKS } from './mp/race';
 import { MpSession, type SessionEvent } from './mp/session';
 import type { CloseReason } from './net/client';
@@ -98,6 +98,8 @@ export class Game {
   private arts = new Map<string, CharacterArt>();
   private appear: ReturnType<Assets['frames']>;
   private titleGrass: ReturnType<Assets['tile']>[];
+  /** The logo's pair of doves (2 frames, wings out of phase): flapping on the title screen. */
+  private dove: ReturnType<Assets['frames']>;
 
   // presentation state
   private cosmeticScroll = 0;
@@ -169,6 +171,7 @@ export class Game {
     this.particles = new Particles(assets);
     this.hud = new Hud(this.font);
     this.appear = assets.frames(assets.roles.playerSpawn);
+    this.dove = assets.frames(assets.roles.dove);
     const g = assets.roles.pillarSkins.grass.bottomCap;
     this.titleGrass = [assets.tile(assets.roles.obstacleTileset, g[0][0], g[0][1]), assets.tile(assets.roles.obstacleTileset, 7, 0), assets.tile(assets.roles.obstacleTileset, g[1][0], g[1][1])];
     for (const def of assets.roles.characters) this.arts.set(def.id, loadCharacterArt(assets, def));
@@ -1336,8 +1339,16 @@ export class Game {
     this.bg.draw(d, v, dt, scroll);
     if (inRun) this.course.draw(d, v, w, alpha, dt, frozen || this.state === 'gameover' || this.state === 'paused');
 
-    if (this.state === 'title' || this.state === 'settings' || this.state === 'mpMenu') {
-      // No character on these screens.
+    if (this.state === 'title' || this.state === 'settings') {
+      // The logo's pair of doves between the logo text and the best score, at TITLE_DOVE_SCALE,
+      // flapping and bobbing with the logo (reduced motion: still). No character on these screens.
+      const still = this.reducedMotion;
+      const f = this.dove[still ? 0 : Math.floor(now / DOVE_FLAP_MS) % 2];
+      const bob = still ? 0 : Math.round(Math.sin((now / 1000) * Math.PI) * 2);
+      const x = Math.round(v.viewW / 2 - (f.w * TITLE_DOVE_SCALE) / 2);
+      d.spriteTL(L.player, f, x, TITLE_DOVE_Y + bob, { scale: TITLE_DOVE_SCALE });
+    } else if (this.state === 'mpMenu') {
+      // No character on this screen.
     } else if (this.state === 'charSelect') {
       // Carousel: the selected character at 2× on a small grass platform.
       const cx = Math.round(v.viewW / 2);

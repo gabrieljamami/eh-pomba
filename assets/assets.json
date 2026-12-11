@@ -707,7 +707,9 @@
         }
       }
     ],
-    "charactersNote": "Carousel order (GDD 10.3): only the creator's characters (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga, Zé Rafael, Ballani, Xandão, Joacir). Frames are native resolution from tools/make_custom_sprites.mjs: 64x64 move frames (1 texel = 1 lp), crash frames at lpPerTexelX/Y. Custom crash strips: impact, dizzy, dizzy, dazed"
+    "charactersNote": "Carousel order (GDD 10.3): only the creator's characters (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga, Zé Rafael, Ballani, Xandão, Joacir). Frames are native resolution from tools/make_custom_sprites.mjs: 64x64 move frames (1 texel = 1 lp), crash frames at lpPerTexelX/Y. Custom crash strips: impact, dizzy, dizzy, dazed",
+    "dove": "other.dove",
+    "doveFar": "other.doveFar"
   },
   "images": {
     "background": {
@@ -1018,14 +1020,20 @@
       },
       "bia": {
         "normal": {
-          "path": "pixel-adventure/Main Characters/custom characters/bia/normal.jpeg",
+          "path": "pixel-adventure/Main Characters/custom characters/bia/idle.png",
           "width": 1024,
           "height": 1024,
           "type": "image",
-          "note": "JPEG on an opaque white background, no transparency and no animation frames. Export a transparent PNG before using it as a sprite"
+          "bounds": {
+            "x": 256,
+            "y": 144,
+            "w": 495,
+            "h": 832
+          },
+          "note": "Transparent background (some viewers show grey); bounds is the visible character"
         },
         "moves": {
-          "path": "pixel-adventure/Main Characters/custom characters/bia/moves.jpeg",
+          "path": "pixel-adventure/Main Characters/custom characters/bia/moving.png",
           "width": 1344,
           "height": 756,
           "type": "frames",
@@ -1038,9 +1046,9 @@
             },
             {
               "x": 175,
-              "y": 286,
-              "w": 147,
-              "h": 250
+              "y": 287,
+              "w": 146,
+              "h": 249
             },
             {
               "x": 343,
@@ -1052,7 +1060,7 @@
               "x": 510,
               "y": 220,
               "w": 154,
-              "h": 250
+              "h": 249
             },
             {
               "x": 676,
@@ -1064,22 +1072,22 @@
               "x": 842,
               "y": 261,
               "w": 159,
-              "h": 227
+              "h": 226
             },
             {
               "x": 1010,
-              "y": 296,
-              "w": 161,
-              "h": 223
+              "y": 297,
+              "w": 160,
+              "h": 222
             },
             {
-              "x": 1179,
-              "y": 308,
-              "w": 147,
-              "h": 235
+              "x": 1180,
+              "y": 309,
+              "w": 145,
+              "h": 234
             }
           ],
-          "note": "8 poses matching biel.moves, JPEG on a clean white background (253-255), no transparency. Cut out by flood-filling white from outside each frame box only: the bikini has white inside the outline that must stay"
+          "note": "8 poses matching biel.moves, transparent sheet; boxes measured from the alpha channel"
         },
         "crashing": {
           "path": "pixel-adventure/Main Characters/custom characters/bia/crashing.png",
@@ -1094,9 +1102,9 @@
               "h": 242
             },
             {
-              "x": 235,
+              "x": 236,
               "y": 296,
-              "w": 232,
+              "w": 231,
               "h": 226
             },
             {
@@ -1124,7 +1132,17 @@
               "h": 245
             }
           ],
-          "note": "6 crash poses, transparent PNG: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling, 5 dizzy, 6 sitting dazed (with stars). Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel"
+          "note": "6 crash poses, transparent: 1 scared, 2 bracing, 3 impact (with burst and stars), 4 dizzy falling, 5 dizzy, 6 sitting dazed (with stars). Boxes measured from the alpha channel. Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel. AI art with no clean pixel grid: grid fixes the sampling period at the moves sheet's 4.67 px, so crash texels are 1 lp",
+          "grid": {
+            "x": {
+              "p": 4.67,
+              "origin": 0
+            },
+            "y": {
+              "p": 4.67,
+              "origin": 0
+            }
+          }
         },
         "custom": true,
         "sprites": {
@@ -1173,22 +1191,32 @@
             "lpPerTexelY": 1
           },
           "crash": {
-            "path": "pixel-adventure/Main Characters/custom characters/bia/game/Crash (57x88).png",
-            "width": 228,
-            "height": 88,
-            "frameWidth": 57,
-            "frameHeight": 88,
+            "path": "pixel-adventure/Main Characters/custom characters/bia/game/Crash (39x61).png",
+            "width": 156,
+            "height": 61,
+            "frameWidth": 39,
+            "frameHeight": 61,
             "type": "animation",
             "frames": 4,
-            "lpPerTexelX": 0.7172,
-            "lpPerTexelY": 0.7188
+            "lpPerTexelX": 0.9811,
+            "lpPerTexelY": 0.9926
           },
           "note": "Generated by tools/make_custom_sprites.mjs: one texel per source art pixel, sampled on the detected grid. idle = normal only, doubleJump = poses 3-4, jump = 4, fall = 5, crash = crash poses 3-6 (impact, dizzy, dizzy, dazed). Drawn bottom-centre anchored (feet on the second-to-last row), each texel lpPerTexelX × lpPerTexelY lp, rounded to whole device pixels"
+        },
+        "slim": {
+          "factor": 0.8,
+          "colors": [
+            "#7b4c2a",
+            "#633623"
+          ],
+          "ramp": 4,
+          "note": "Slimmer, fitter build than the source art: rows from the top of her shirt down are squeezed toward its centre (tools/make_custom_sprites.mjs slim()); her head is left as drawn",
+          "idleFactor": 0.7
         }
       },
       "biel": {
         "normal": {
-          "path": "pixel-adventure/Main Characters/custom characters/biel/normal.png",
+          "path": "pixel-adventure/Main Characters/custom characters/biel/idle.png",
           "width": 1024,
           "height": 1024,
           "type": "image",
@@ -1201,61 +1229,61 @@
           "note": "Transparent background; bounds is the visible character"
         },
         "moves": {
-          "path": "pixel-adventure/Main Characters/custom characters/biel/moves.png",
+          "path": "pixel-adventure/Main Characters/custom characters/biel/moving.png",
           "width": 1344,
           "height": 756,
           "type": "frames",
           "frames": [
             {
-              "x": 28,
-              "y": 298,
-              "w": 116,
-              "h": 245
+              "x": 27,
+              "y": 297,
+              "w": 117,
+              "h": 246
             },
             {
-              "x": 183,
-              "y": 283,
-              "w": 132,
-              "h": 253
+              "x": 182,
+              "y": 282,
+              "w": 134,
+              "h": 254
             },
             {
-              "x": 346,
+              "x": 345,
               "y": 247,
-              "w": 142,
+              "w": 143,
               "h": 253
             },
             {
-              "x": 511,
-              "y": 217,
-              "w": 153,
-              "h": 252
+              "x": 510,
+              "y": 216,
+              "w": 154,
+              "h": 254
             },
             {
-              "x": 677,
+              "x": 676,
               "y": 225,
-              "w": 150,
+              "w": 151,
               "h": 249
             },
             {
               "x": 842,
-              "y": 255,
+              "y": 254,
               "w": 149,
-              "h": 232
+              "h": 233
             },
             {
               "x": 1011,
-              "y": 292,
+              "y": 291,
               "w": 157,
-              "h": 227
+              "h": 228
             },
             {
               "x": 1181,
-              "y": 305,
+              "y": 304,
               "w": 141,
-              "h": 238
+              "h": 239
             }
           ],
-          "note": "8 hand-placed poses on a transparent sheet, not an even grid; boxes measured from the alpha channel. Poses differ in size: anchor each frame by its bottom-center when drawing"
+          "note": "8 poses on a transparent sheet; boxes measured from the alpha channel. Poses differ in size: anchor each frame by its bottom-center when drawing"
         },
         "crashing": {
           "path": "pixel-adventure/Main Characters/custom characters/biel/crashing.png",
@@ -1270,9 +1298,9 @@
               "h": 197
             },
             {
-              "x": 252,
+              "x": 251,
               "y": 286,
-              "w": 207,
+              "w": 208,
               "h": 194
             },
             {
@@ -1294,13 +1322,23 @@
               "h": 221
             },
             {
-              "x": 1127,
+              "x": 1128,
               "y": 306,
-              "w": 157,
+              "w": 156,
               "h": 241
             }
           ],
-          "note": "6 crash poses, transparent PNG: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling, 5 dizzy, 6 sitting dazed (with stars). Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel"
+          "note": "6 crash poses, transparent PNG: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling (halo), 5 dizzy, 6 sitting dazed (with stars). Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel. AI art with no clean pixel grid: grid fixes the sampling period at the moves sheet's 4.67 px, so crash texels are 1 lp",
+          "grid": {
+            "x": {
+              "p": 4.67,
+              "origin": 0
+            },
+            "y": {
+              "p": 4.67,
+              "origin": 0
+            }
+          }
         },
         "custom": true,
         "sprites": {
@@ -1349,15 +1387,15 @@
             "lpPerTexelY": 1
           },
           "crash": {
-            "path": "pixel-adventure/Main Characters/custom characters/biel/game/Crash (41x87).png",
+            "path": "pixel-adventure/Main Characters/custom characters/biel/game/Crash (41x63).png",
             "width": 164,
-            "height": 87,
+            "height": 63,
             "frameWidth": 41,
-            "frameHeight": 87,
+            "frameHeight": 63,
             "type": "animation",
             "frames": 4,
-            "lpPerTexelX": 1.0032,
-            "lpPerTexelY": 0.7074
+            "lpPerTexelX": 0.9968,
+            "lpPerTexelY": 0.9947
           },
           "note": "Generated by tools/make_custom_sprites.mjs: one texel per source art pixel, sampled on the detected grid. idle = normal only, doubleJump = poses 3-4, jump = 4, fall = 5, crash = crash poses 3-6 (impact, dizzy, dizzy, dazed). Drawn bottom-centre anchored (feet on the second-to-last row), each texel lpPerTexelX × lpPerTexelY lp, rounded to whole device pixels"
         }
@@ -3495,52 +3533,52 @@
           "type": "frames",
           "frames": [
             {
-              "x": 27,
-              "y": 302,
-              "w": 134,
-              "h": 241
+              "x": 42,
+              "y": 269,
+              "w": 114,
+              "h": 261
             },
             {
-              "x": 182,
-              "y": 287,
-              "w": 144,
-              "h": 250
+              "x": 187,
+              "y": 273,
+              "w": 156,
+              "h": 257
             },
             {
-              "x": 345,
-              "y": 251,
-              "w": 150,
-              "h": 249
+              "x": 366,
+              "y": 271,
+              "w": 118,
+              "h": 254
             },
             {
-              "x": 519,
-              "y": 220,
-              "w": 149,
-              "h": 250
+              "x": 521,
+              "y": 267,
+              "w": 130,
+              "h": 256
             },
             {
-              "x": 676,
-              "y": 230,
-              "w": 162,
-              "h": 244
+              "x": 675,
+              "y": 263,
+              "w": 154,
+              "h": 259
             },
             {
               "x": 842,
-              "y": 261,
-              "w": 156,
-              "h": 227
+              "y": 259,
+              "w": 159,
+              "h": 252
             },
             {
-              "x": 1010,
-              "y": 298,
-              "w": 154,
-              "h": 221
+              "x": 1021,
+              "y": 269,
+              "w": 124,
+              "h": 256
             },
             {
-              "x": 1180,
-              "y": 308,
-              "w": 152,
-              "h": 235
+              "x": 1174,
+              "y": 270,
+              "w": 146,
+              "h": 259
             }
           ],
           "note": "8 poses matching biel.moves, transparent sheet; boxes measured from the alpha channel. AI art with no clean pixel grid: grid fixes the sampling period at Bia and Biel's 4.67 px",
@@ -3562,43 +3600,43 @@
           "type": "frames",
           "frames": [
             {
-              "x": 24,
-              "y": 280,
-              "w": 220,
-              "h": 195
+              "x": 27,
+              "y": 278,
+              "w": 196,
+              "h": 207
             },
             {
-              "x": 251,
-              "y": 289,
-              "w": 222,
-              "h": 191
+              "x": 242,
+              "y": 282,
+              "w": 195,
+              "h": 210
             },
             {
-              "x": 474,
-              "y": 264,
-              "w": 178,
-              "h": 267
+              "x": 450,
+              "y": 368,
+              "w": 249,
+              "h": 156
             },
             {
-              "x": 676,
-              "y": 242,
-              "w": 178,
-              "h": 280
+              "x": 693,
+              "y": 255,
+              "w": 202,
+              "h": 243
             },
             {
-              "x": 908,
-              "y": 330,
-              "w": 164,
-              "h": 229
+              "x": 912,
+              "y": 291,
+              "w": 200,
+              "h": 212
             },
             {
-              "x": 1102,
-              "y": 317,
-              "w": 182,
-              "h": 231
+              "x": 1136,
+              "y": 294,
+              "w": 183,
+              "h": 219
             }
           ],
-          "note": "6 crash poses, transparent: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling (halo), 5 dizzy, 6 sitting dazed (with stars). Each box includes its pose's props, stars and sparks. Sampled at the moves sheet's 4.67 px, so crash texels are 1 lp. Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel",
+          "note": "6 crash poses, transparent: 1 scared, 2 bracing, 3 impact (with burst), 4 dizzy falling (halo), 5 dizzy, 6 sitting dazed (with stars). Boxes 3 and 4 overlap by a few px (the impact burst reaches under the halo; each blob goes to its own box). Each box includes its pose's props, stars and sparks. Sampled at the moves sheet's 4.67 px, so crash texels are 1 lp. Game use: 3 on hit-stop, 4-5 while falling, 6 on the Game Over panel",
           "grid": {
             "x": {
               "p": 4.67,
@@ -3657,11 +3695,11 @@
             "lpPerTexelY": 1
           },
           "crash": {
-            "path": "pixel-adventure/Main Characters/custom characters/joacir/game/Crash (42x63).png",
-            "width": 168,
-            "height": 63,
-            "frameWidth": 42,
-            "frameHeight": 63,
+            "path": "pixel-adventure/Main Characters/custom characters/joacir/game/Crash (55x55).png",
+            "width": 220,
+            "height": 55,
+            "frameWidth": 55,
+            "frameHeight": 55,
             "type": "animation",
             "frames": 4,
             "lpPerTexelX": 1,
@@ -4140,6 +4178,26 @@
         "width": 44,
         "height": 44,
         "type": "image"
+      },
+      "dove": {
+        "path": "pixel-adventure/Other/Dove (22x14).png",
+        "width": 44,
+        "height": 14,
+        "type": "animation",
+        "frames": 2,
+        "frameWidth": 22,
+        "frameHeight": 14,
+        "note": "Generated by tools/make_dove.mjs. The logo: the pair of grey doves in one picture (the leader wings up and the follower wings down, then the other way round). The title screen draws it at 4×, between EH POMBA! and RECORDE; the favicon and the link preview are made from it"
+      },
+      "doveFar": {
+        "path": "pixel-adventure/Other/Dove Far (13x10).png",
+        "width": 26,
+        "height": 10,
+        "type": "animation",
+        "frames": 2,
+        "frameWidth": 13,
+        "frameHeight": 10,
+        "note": "Generated by tools/make_dove.mjs (hand-drawn). One grey dove: BackgroundView draws two crossing the sky behind the pillars, at 2 lp per texel, the follower behind and below with its wings out of phase. Frame 1 wings up, frame 2 wings down"
       }
     },
     "terrain": {

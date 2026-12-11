@@ -5,8 +5,9 @@ import { defineConfig } from 'vitest/config';
 
 /**
  * Source art the game never loads, which must not be published: the custom characters' full-size
- * originals (everything in `custom characters/<name>/` except the generated `game/` frames) and
- * the sky picture's source (`background.skySource`). They stay in assets/ for `npm run sprites`;
+ * originals (everything in `custom characters/<name>/` except the generated `game/` frames), the
+ * sky picture's source (`background.skySource`) and the creator's logo picture (`logo/`, the
+ * reference for tools/make_dove.mjs). They stay in assets/ for `npm run sprites`;
  * this only drops them from the build output.
  */
 export function unpublishedSources(publicDir: string): string[] {
@@ -20,6 +21,8 @@ export function unpublishedSources(publicDir: string): string[] {
   const index = JSON.parse(fs.readFileSync(path.join(publicDir, 'assets.json'), 'utf8'));
   const sky = index.images?.background?.skySource?.path;
   if (sky) out.push(path.normalize(sky));
+  const logo = path.join(publicDir, 'pixel-adventure', 'logo');
+  if (fs.existsSync(logo)) out.push(path.relative(publicDir, logo));
   return out;
 }
 

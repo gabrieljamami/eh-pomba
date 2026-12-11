@@ -73,6 +73,15 @@ export interface UiHandlers {
   uiTap(): void;
 }
 
+/**
+ * Title layout (lp from the play top): the logo text, then the logo's pair of doves the game draws
+ * at TITLE_DOVE_SCALE (its top at TITLE_DOVE_Y), then the best score and the menu.
+ */
+export const TITLE_DOVE_Y = 95;
+export const TITLE_DOVE_SCALE = 4;
+const TITLE_BEST_Y = 166;
+const TITLE_MENU_Y = 200;
+
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -267,16 +276,17 @@ export class Ui {
       const row = el('div', 'row');
       if (d.assist) row.appendChild(sized(iconCanvas('turtle'), 2));
       row.appendChild(this.text(`${d.assist ? pt.assistBest : pt.best} ${best}`, 2, { maxChars: 20 }));
-      t.appendChild(this.at(row, 'center', 90));
+      t.appendChild(this.at(row, 'center', TITLE_BEST_Y));
     }
 
+    // The doves flap between the logo and the best score (drawn by the game, Game.render).
     // Menu: one button per row, all as wide as the widest (MULTIJOGADOR), well above the
     // settings and sound buttons in the bottom corners.
     const menu = el('div', 'menu stack', t);
     this.textButton(pt.singlePlayer, this.h.singlePlayer, menu, { scale: 2 });
     this.textButton(pt.multiplayer, this.h.multiplayer, menu, { scale: 2 });
     this.textButton(pt.teamsMode, this.h.teams, menu, { scale: 2 });
-    this.at(menu, 'center', 128);
+    this.at(menu, 'center', TITLE_MENU_Y);
 
     const settings = this.packButton('settings', 2, pt.a11y.settings, this.h.openSettings, t);
     settings.style.position = 'absolute';
