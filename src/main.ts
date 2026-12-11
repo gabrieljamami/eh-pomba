@@ -33,6 +33,8 @@ async function boot(): Promise<void> {
     ...BitmapFont.keys(assets),
     ...['play', 'previous', 'next', 'settings', 'volume', 'close', 'restart', 'back'].map((b) => `${r.buttons}.${b}`),
     ...r.characters.flatMap((c) => assets.characterKeys(c)),
+    // NPCs: only the standing pose, the one frame the easter egg draws them in (GDD §8.6).
+    ...(r.npcs ?? []).map((n) => n.anims.idle.key),
   ];
   await assets.preload(keys, (done, total) => {
     bar.style.width = `${(done / total) * 100}%`;

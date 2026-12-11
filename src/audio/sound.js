@@ -1,6 +1,6 @@
 /**
- * EH POMBA! — all game audio, synthesized at runtime with the Web Audio API.
- * No sound files: nothing to license, nothing to download.
+ * EH POMBA! — all game audio, synthesized at runtime with the Web Audio API, plus a few
+ * recorded voice clips (`loadClip` / `playClip`, e.g. Cayo in the easter egg, GDD §8.6).
  *
  *   import { createSound } from './audio/sound.js';
  *   const sound = createSound();
@@ -14,7 +14,7 @@
  * SFX names match docs/GDD.md §10.4.
  */
 
-export const SFX_NAMES = ['hop', 'point', 'milestone', 'crash', 'fall', 'appear', 'ui_tap', 'new_best'];
+export const SFX_NAMES = ['hop', 'point', 'milestone', 'crash', 'fall', 'appear', 'ui_tap', 'new_best', 'kiss'];
 
 const MUSIC_LEVEL = 0.32; // music sits under the SFX
 const SFX_LEVEL = 1;
@@ -161,6 +161,8 @@ export function createSound({ context } = {}) {
   /** The player's volume setting, 0..1 (master). */
   let volume = 1;
   let timer = null;
+  /** Recorded clips by name: the file's bytes until the context can decode them, then the buffer. */
+  const clips = new Map();
   let nextStepTime = 0;
   let stepIndex = 0;
 
@@ -211,6 +213,7 @@ export function createSound({ context } = {}) {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     pulse25 = pulseWave(0.25);
     pulse12 = pulseWave(0.125);
+    decodeClips();
   }
 
   // --- voice helpers -------------------------------------------------------
@@ -312,6 +315,13 @@ export function createSound({ context } = {}) {
     ui_tap(t) {
       tone(sfxBus, t, { wave: pulse12, freq: 1200, freqEnd: 900, glide: 0.03, peak: 0.35, release: 0.04 });
     },
+    /** Easter egg (GDD §8.6): a lip "smack", a rising "mwah" and two soft chimes for the heart. */
+    kiss(t) {
+      hiss(sfxBus, t, { freq: 2600, freqEnd: 900, q: 2, peak: 0.4, release: 0.03 });
+      tone(sfxBus, t + 0.02, { type: 'triangle', freq: 520, freqEnd: 880, glide: 0.12, peak: 0.32, attack: 0.01, release: 0.16 });
+      marimba(t + 0.2, 88, 0.22); // E6
+      marimba(t + 0.32, 93, 0.22); // A6
+    },
     /** Three-note fanfare for a new best score. */
     new_best(t) {
       [[79, 0, 0.1], [84, 0.12, 0.1], [88, 0.24, 0.36]].forEach(([m, dt, len]) => {
@@ -387,6 +397,20 @@ export function createSound({ context } = {}) {
     }
   }
 
+  /** Decodes the clips that have loaded, once there is a context (AudioBuffers outlive it). */
+  function decodeClips() {
+    if (!ctx) return;
+    for (const c of clips.values()) {
+      if (!c.data || c.buffer || c.decoding) continue;
+      c.decoding = true;
+      // The callback form: older iOS Safari has no promise from decodeAudioData.
+      new Promise((res, rej) => ctx.decodeAudioData(c.data.slice(0), res, rej))
+        .then((b) => { c.buffer = b; })
+        .catch(() => { c.data = null; })
+        .finally(() => { c.decoding = false; });
+    }
+  }
+
   /** Starts over on a new AudioContext, keeping the music going. */
   function rebuild() {
     const playing = timer !== null;
@@ -444,6 +468,32 @@ export function createSound({ context } = {}) {
       const fn = SFX[name];
       if (!fn) throw new Error(`Unknown sound "${name}"`);
       fn(when ?? ctx.currentTime, opts);
+    },
+
+    /** Fetches a recorded clip to play later by `name` (decoded once the audio is unlocked). */
+    loadClip(name, url) {
+      if (clips.has(name)) return;
+      const c = { data: null, buffer: null, decoding: false };
+      clips.set(name, c);
+      fetch(url)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${r.status}`))))
+        .then((data) => {
+          c.data = data;
+          decodeClips();
+        })
+        .catch(() => {});
+    },
+
+    /** Plays a loaded clip on the SFX bus now; false if it isn't ready (or sound effects are off). */
+    playClip(name, when) {
+      init();
+      const c = clips.get(name);
+      if (!sfxEnabled || !c?.buffer) return false;
+      const src = ctx.createBufferSource();
+      src.buffer = c.buffer;
+      src.connect(sfxBus);
+      src.start(when ?? ctx.currentTime);
+      return true;
     },
 
     /** Start the music loop from the beginning (no-op if already playing). */

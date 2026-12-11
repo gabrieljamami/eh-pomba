@@ -1,5 +1,7 @@
-// Builds the game sprite strips for every character in roles.characters (GDD §10.3), the PWA
-// icons and the sky background (background.sky, from background.skySource, GDD §10.1).
+// Builds the game sprite strips for every character in roles.characters (GDD §10.3) and every
+// NPC in roles.npcs (characters that only appear in scenes, e.g. Japinha in the easter egg,
+// GDD §8.6; their art is in "NPCs/<name>/"), the PWA icons and the sky background
+// (background.sky, from background.skySource, GDD §10.1).
 // Run with `npm run sprites` (needs the `sharp` dev dependency).
 //
 // The source art is pixel art scaled up (~4.7 source px per art pixel on the moves sheets, 16 on
@@ -15,8 +17,8 @@
 //      tall) and crash poses bottom-centre in frames of their own size (their texels are drawn at
 //      the grid ratio to the moves sheet, lpPerTexelX/Y, so they match the moves on screen; a
 //      crash sheet that draws the character at another scale sets `artScale` in assets.json).
-//   6. Writes strips to "Main Characters/custom characters/<name>/game/" and registers them in assets.json under
-//      mainCharacters.<name>.sprites (idle, doubleJump, jump, fall, crash).
+//   6. Writes strips to "<the art's folder>/game/" and registers them in assets.json under
+//      mainCharacters.<name>.sprites (NPCs: npcs.<name>.sprites): idle, doubleJump, jump, fall, crash.
 // Rerunning the script overwrites hand edits to these PNGs.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -375,8 +377,9 @@ function slim(pose, { factor, colors, ramp = 4, crash = true }) {
   return crop({ data: out, w, h }, { x: x0, y: 0, w: x1 - x0 + 1, h });
 }
 
-async function buildCharacter(name) {
-  const node = index.images.mainCharacters[name];
+/** `group`: the assets.json folder the character is in (mainCharacters, or npcs for an NPC). */
+async function buildCharacter(name, group = 'mainCharacters') {
+  const node = index.images[group][name];
   const out = path.join(assetsDir, path.dirname(node.moves.path), 'game');
   const rel = (f) => path.relative(assetsDir, path.join(out, f)).split(path.sep).join('/');
   let { moves, crash, normal, gMoves, gCrash, gNormal } = await nativePoses(node);
@@ -491,6 +494,7 @@ export { loadRGBA, prepareSheet, sheetGrid };
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const idle = {};
   for (const { id } of index.roles.characters) idle[id] = await buildCharacter(id);
+  for (const { id } of index.roles.npcs ?? []) await buildCharacter(id, 'npcs');
   await buildIcons([idle.bia, idle.biel]);
   await buildSky();
   fs.writeFileSync(indexPath, JSON.stringify(index, null, 2) + '\n');

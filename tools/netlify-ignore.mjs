@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 const NO_DEPLOY_DIRS = ['server/', 'docs/', 'tests/', 'tools/', '.agents/', 'assets/pixel-adventure/logo/'];
 const NO_DEPLOY_FILES = ['CLAUDE.md', 'README.md', 'skills-lock.json', 'wrangler.toml', '.gitignore'];
-const CHARS = 'assets/pixel-adventure/Main Characters/custom characters/';
+/** One folder per custom character or NPC (vite.config.ts's CUSTOM_ART): source art plus its generated `game/`. */
+const CUSTOM_ART = ['assets/pixel-adventure/Main Characters/custom characters/', 'assets/pixel-adventure/NPCs/'];
 
 /** The sky picture's source (`background.skySource`), repo-relative, if the index names one. */
 function skySource() {
@@ -29,9 +30,10 @@ function skySource() {
 export function needsDeploy(file, sky = skySource()) {
   if (NO_DEPLOY_FILES.includes(file) || NO_DEPLOY_DIRS.some((d) => file.startsWith(d))) return false;
   if (file === sky) return false;
-  if (file.startsWith(CHARS)) {
-    // custom characters/<name>/game/... is the generated frames; everything else there is source.
-    const parts = file.slice(CHARS.length).split('/');
+  const root = CUSTOM_ART.find((r) => file.startsWith(r));
+  if (root) {
+    // <root>/<name>/game/... is the generated frames; everything else there is source.
+    const parts = file.slice(root.length).split('/');
     return parts.length < 3 ? parts.length < 2 : parts[1] === 'game';
   }
   return true;

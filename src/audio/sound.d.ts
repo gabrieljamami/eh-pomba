@@ -1,4 +1,4 @@
-export const SFX_NAMES: readonly ['hop', 'point', 'milestone', 'crash', 'fall', 'appear', 'ui_tap', 'new_best'];
+export const SFX_NAMES: readonly ['hop', 'point', 'milestone', 'crash', 'fall', 'appear', 'ui_tap', 'new_best', 'kiss'];
 export type SfxName = (typeof SFX_NAMES)[number];
 
 export interface Sound {
@@ -6,6 +6,10 @@ export interface Sound {
   readonly musicPlaying: boolean;
   unlock(): void;
   play(name: SfxName, opts?: { streak?: number }, when?: number): void;
+  /** Fetches a recorded clip to play later by `name` (decoded once the audio is unlocked). */
+  loadClip(name: string, url: string): void;
+  /** Plays a loaded clip on the SFX bus; false if it isn't ready (or sound effects are off). */
+  playClip(name: string, when?: number): boolean;
   startMusic(): void;
   stopMusic(fadeSeconds?: number): void;
   duck(level: number, seconds?: number): void;

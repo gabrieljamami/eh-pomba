@@ -265,6 +265,30 @@ Scroll speed changes are eased over 0.5 s (no sudden jumps). Gap and spacing onl
 - The character's idle animation plays on the Character pick and Ready.
 - Saws spin, and sliding pairs' chains sway (visual only).
 
+### 8.6 Easter egg: the kiss
+Asked for by the creator (2026-12-11). A 10 s scene that plays **before the podium**: before the Game Over panel in solo, before the results screen in a room (after the own death fall, as the results would have shown).
+
+**When it plays:** in solo, when the run ends with **50 points or more**. In a room (Normal, Vaquinha or team rooms), when **anyone** made 50 or more (team rooms: when **any team's total** is 50 or more), and then for **everyone in the room**, racers and spectators alike, whatever their own score (the creator's rule: the scene must appear for everyone playing). Every client decides from the race results the server sends them all, so they agree.
+
+**The message**, at 2× (first line in gold, the lines dropping in one after another, `milestone` plays), says who made it:
+
+| Who | Message |
+|---|---|
+| Solo | PARABÉNS! / VOCÊ FEZ / 50+ PONTOS! |
+| One player of a room | PARABÉNS, / *NAME*! / VOCÊ FEZ / 50+ PONTOS! |
+| Several players of a room, or both teams | PARABÉNS! / VOCÊS / FIZERAM / 50+ PONTOS! |
+| One team | PARABÉNS, / VERMELHO! (or AZUL!) / VOCÊS / FIZERAM / 50+ PONTOS! |
+
+The scene stands still where the run ended, with no pillars or players: the sky, the ground, the message and the two characters. Its three parts (the creator's timing):
+
+1. **0–2 s:** the message, with **Japinha** (an NPC, below) standing on the right of the middle (facing left). Japinha never moves.
+2. **2–7 s, the animation:** **Cayo** runs in on the ground from the left (his move frames as a run, with a small bounce) and stops beside Japinha (1.5 s into the animation). Only then does he speak: a white speech balloon opens over his head (1.65 s, `ui_tap`; black pixel text, its tail pointing at him, kept on screen) and at 1.75 s **Cayo's recorded voice** plays (`assets/sounds/cayo-to-japinha.mp3`, the creator's recording, 1.6 s) saying **"UAU, QUE / JAPINHA GATA EM!"**, which types into the balloon from the left in step with it: each word's letters spread over the time he says that word, read off the clip's loudness (UAU, 0.16–0.38 s; QUE 0.46–0.66 s; JAPINHA 0.72–0.96 s; GATA 0.96–1.12 s; EM! 1.22–1.44 s; `VOICE_WORDS` in `src/render/kiss.ts`; re-time them if the recording changes). A balloon line with another number of words types at an even rhythm instead (about 48 ms a letter, a breath after the comma). With sound effects off, the line still types, silently. The whole line stays up a moment, the balloon goes (3.85 s), he leans in and kisses her (4.05 s, `kiss` sound, a small hop, a confetti burst), and a pixel heart pops up between them (1 → 3 → 2 lp per heart pixel) while three little hearts float off. He straightens up at 4.85 s.
+3. **7–10 s:** the last frame held (the heart keeps beating and the little hearts finish floating off), then the Game Over panel or the results show.
+
+It can't be skipped. Spectators, who have no score, never see it. Reduced motion: no bounce, hop or little hearts, the heart doesn't pop or beat and the lines don't drop.
+
+**Japinha is an NPC, not a character** (the creator's decision, 2026-12-11): she appears only in this scene, never in the carousel, the lobby or a race. Her art (`idle.png`, `moving.png`, `crashing.png`, laid out like Cayo's: a girl with long black hair, a grey top, a red skirt and red shoes) is in `assets/pixel-adventure/NPCs/japinha/`, indexed under `images.npcs.japinha` and listed in `roles.npcs` (same shape as a character entry). `npm run sprites` builds her full pose set like a character's (moves and crash sampled at 4.67 px, idle on its detected ~16 px grid, ~52 texels tall); the game preloads only her idle frame, the one the scene uses. `KISS_RUNNER`, `KISS_PARTNER`, `KISS_SCORE` and `KISS_VOICE` are in `src/render/kiss.ts`. **The music stops** (0.3 s fade) when the scene starts, so Cayo's voice carries, and starts again from the top when it ends (or is cut short, e.g. the room closed). To try it out: `?debug&kiss=N` plays it at N points (`?debug&kiss`: at 1; add `&auto` to let the bot fly).
+
 ---
 
 ## 9. Screens and UI flow
@@ -507,7 +531,7 @@ Crash frames are larger than the move frames (the burst and stars stick out), an
 Plain nearest-neighbour downscaling of the large art loses the face, so the frames are **native resolution**. The source art is pixel art scaled up (about 4.7 source px per art pixel on the `moves` sheets, 16 on `normal.png`). `tools/make_custom_sprites.mjs` detects each sheet's grid (or uses the `grid` an `assets.json` entry sets, for art without a clean one) and samples one texel per art pixel, so nothing is lost. Move poses go in **64 × 64** frames at 1 texel = 1 lp, so they share the world's pixel size. Crash poses keep their own finer texels, scaled by the grid ratio (`lpPerTexelX/Y` in `assets.json`) to match the moves on screen; a crash sheet that draws the character at another size than the moves sheet (Jão's) sets `artScale` (crash size ÷ moves size) to undo it. The characters are drawn in a second, full-resolution pass (`Stage.hdScene`) with every texel a whole number of device pixels; that pass is clipped at the ground line, so the death fall still goes behind the ground.
 
 ### 10.4 Audio
-**Done:** `src/audio/sound.js`. Everything (music and SFX) is synthesized live with the Web Audio API, so there are **no audio files**, nothing to license and nothing to download. It is all original. **Nothing resembles Flappy Bird's wing flap, "point" ding or "hit/die" sounds.** Preview every sound with `tools/audio-lab.html` (serve the repo over HTTP, e.g. `python -m http.server`).
+**Done:** `src/audio/sound.js`. Everything (music and SFX) is synthesized live with the Web Audio API, so there are no audio files to license or download. It is all original. The one exception is the creator's own recorded voice clip for the easter egg (§8.6), `assets/sounds/cayo-to-japinha.mp3`, played with `loadClip(name, url)` / `playClip(name)`: fetched at startup, decoded once the audio is unlocked, and played through the SFX bus (so the volume and the sound effects switch apply). **Nothing resembles Flappy Bird's wing flap, "point" ding or "hit/die" sounds.** Preview every sound with `tools/audio-lab.html` (serve the repo over HTTP, e.g. `python -m http.server`).
 
 API: `createSound()` → `unlock()` (call it inside the first tap), `play(name, opts)`, `startMusic()`, `stopMusic()`, `duck(level, seconds)`, `setMusicEnabled()`, `setSfxEnabled()`, `setVolume(0..1)` (the volume setting, on the master gain), `setVoiceActive(on)` (mic live: the music drops to 20 % so voices carry, and the iOS session below), `suspend()` / `resume()`. For `point`, pass `{ streak: floor((score % 25) / 5) }` to get the rising pitch in §8.2.
 
@@ -523,9 +547,10 @@ Mix (checked by rendering offline): music at about −24 dB RMS sits under the S
 | `appear` | Ready (Appearing anim) | Magic "poof" | 250 ms |
 | `ui_tap` | Any button | Short click | 40 ms |
 | `new_best` | Game Over with NOVO! | Short fanfare (3 notes) | 600 ms |
+| `kiss` | Easter egg kiss (§8.6) | Lip smack, a rising "mwah", two soft chimes | 450 ms |
 | **Music** "Céu Aberto" | Title + Playing | Original chiptune in G major at 100 BPM (close to the ~1.7 taps/s hop rhythm), AABA form, 32 bars. Pulse-wave lead with echo, triangle bass, off-beat chord stabs, synthesized drums. The B section lifts with four-on-the-floor kick and 16th hats. Loops seamlessly. Ducks to 30 % on crash and returns over 1 s on Ready. | 76.8 s loop |
 
-Formats: none. The audio code is about 10 KB of JavaScript. iOS (every iOS browser is WebKit): web audio defaults to the "ambient" audio session, which the ring/silent switch mutes, so `sound.js` sets `navigator.audioSession.type = 'playback'` while any sound is on (`'play-and-record'` while the voice-chat mic is live, `setVoiceActive`) (it then pauses other apps' audio) and `'ambient'` when all sound is off. After the app was in the background, iOS leaves the AudioContext `interrupted`, not `suspended`: `unlock()` runs on every gesture and resumes any context that isn't `running`, and replaces one whose resume was refused.
+Formats: one MP3 voice clip (§8.6); everything else is code. The audio code is about 10 KB of JavaScript. iOS (every iOS browser is WebKit): web audio defaults to the "ambient" audio session, which the ring/silent switch mutes, so `sound.js` sets `navigator.audioSession.type = 'playback'` while any sound is on (`'play-and-record'` while the voice-chat mic is live, `setVoiceActive`) (it then pauses other apps' audio) and `'ambient'` when all sound is off. After the app was in the background, iOS leaves the AudioContext `interrupted`, not `suspended`: `unlock()` runs on every gesture and resumes any context that isn't `running`, and replaces one whose resume was refused.
 
 ---
 

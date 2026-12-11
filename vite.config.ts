@@ -4,19 +4,25 @@ import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 /**
- * Source art the game never loads, which must not be published: the custom characters' full-size
- * originals (everything in `custom characters/<name>/` except the generated `game/` frames), the
+ * Source art the game never loads, which must not be published: the custom characters' and NPCs'
+ * full-size originals (everything in `custom characters/<name>/` and `NPCs/<name>/` except the
+ * generated `game/` frames), the
  * sky picture's source (`background.skySource`) and the creator's logo picture (`logo/`, the
  * reference for tools/make_dove.mjs). They stay in assets/ for `npm run sprites`;
  * this only drops them from the build output.
  */
+/** The folders (under assets/) holding one folder per custom character or NPC: source art plus its generated `game/`. */
+export const CUSTOM_ART = ['pixel-adventure/Main Characters/custom characters', 'pixel-adventure/NPCs'];
+
 export function unpublishedSources(publicDir: string): string[] {
   const out: string[] = [];
-  const chars = path.join(publicDir, 'pixel-adventure', 'Main Characters', 'custom characters');
-  for (const name of fs.existsSync(chars) ? fs.readdirSync(chars) : []) {
-    const dir = path.join(chars, name);
-    if (!fs.statSync(dir).isDirectory()) continue;
-    for (const f of fs.readdirSync(dir)) if (f !== 'game') out.push(path.relative(publicDir, path.join(dir, f)));
+  for (const root of CUSTOM_ART) {
+    const chars = path.join(publicDir, ...root.split('/'));
+    for (const name of fs.existsSync(chars) ? fs.readdirSync(chars) : []) {
+      const dir = path.join(chars, name);
+      if (!fs.statSync(dir).isDirectory()) continue;
+      for (const f of fs.readdirSync(dir)) if (f !== 'game') out.push(path.relative(publicDir, path.join(dir, f)));
+    }
   }
   const index = JSON.parse(fs.readFileSync(path.join(publicDir, 'assets.json'), 'utf8'));
   const sky = index.images?.background?.skySource?.path;

@@ -20,6 +20,17 @@ export const pt = {
   loading: 'CARREGANDO...',
   credits: 'ARTE: PIXEL ADVENTURE POR PIXEL FROG',
   paused: 'PAUSADO',
+  /**
+   * The easter egg's kiss scene (GDD §8.6), one line each: the message (solo; one player of a
+   * room, by name; several players; one team) and Cayo's balloon.
+   */
+  kiss: {
+    you: (n: number) => ['PARABÉNS!', 'VOCÊ FEZ', `${n}+ PONTOS!`],
+    player: (name: string, n: number) => ['PARABÉNS,', `${name}!`, 'VOCÊ FEZ', `${n}+ PONTOS!`],
+    all: (n: number) => ['PARABÉNS!', 'VOCÊS', 'FIZERAM', `${n}+ PONTOS!`],
+    team: (team: string, n: number) => ['PARABÉNS,', `${team}!`, 'VOCÊS', 'FIZERAM', `${n}+ PONTOS!`],
+    balloon: ['UAU, QUE', 'JAPINHA GATA EM!'],
+  },
   // Menu and multiplayer
   singlePlayer: 'UM JOGADOR',
   /** The solo character pick's title, and its play button. */

@@ -95,6 +95,11 @@ export interface Roles {
   pillarSkins: Record<string, PillarSkinDef>;
   groundTiles: { top: [number, number]; fill: [number, number] };
   characters: CharacterDef[];
+  /**
+   * NPCs: characters that only appear in scenes, never in the carousel or a race (Japinha, in
+   * the easter egg, GDD §8.6). Same shape as a character; their frames are built by `npm run sprites`.
+   */
+  npcs?: CharacterDef[];
   [k: string]: unknown;
 }
 
