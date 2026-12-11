@@ -18,3 +18,22 @@ describe('room server deploy config', () => {
     expect(root).toContain('class_name = "Room"');
   });
 });
+
+describe('static site build', () => {
+  it('leaves the source art out of the published site, but keeps everything the game loads', async () => {
+    const { unpublishedSources } = await import('../vite.config');
+    const dropped = unpublishedSources('assets').map((p) => p.split(/[\\/]/).join('/'));
+    const chars = 'pixel-adventure/Main Characters/custom characters/';
+    const index = JSON.parse(readFileSync('assets/assets.json', 'utf8'));
+    // Every custom character's originals and the sky source are dropped...
+    for (const c of Object.values(index.images.mainCharacters) as { custom?: boolean; normal: { path: string }; moves: { path: string }; crashing: { path: string } }[]) {
+      if (!c.custom) continue;
+      for (const s of [c.normal, c.moves, c.crashing]) expect(dropped).toContain(s.path);
+    }
+    expect(dropped).toContain(index.images.background.skySource.path);
+    // ...and nothing the game loads (the generated frames, the sky) is.
+    expect(dropped.some((p) => p.includes('/game'))).toBe(false);
+    expect(dropped).not.toContain(index.images.background.sky.path);
+    expect(dropped.every((p) => p.startsWith(chars) || p === index.images.background.skySource.path)).toBe(true);
+  });
+});
