@@ -8,7 +8,7 @@
 | Date | 2026-12-09 |
 | Platform | Mobile web (iOS Safari, Android Chrome), portrait. Desktop browsers also work. |
 | Engine | Three.js (orthographic 2D), TypeScript, Vite |
-| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga, Zé Rafael) + the creator's sky picture |
+| Art | Pixel Adventure pack + custom chibi characters (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga, Zé Rafael, Ballani, Xandão, Joacir) + the creator's sky picture |
 | Monetization | None |
 | Hosting | Netlify, site name `ehpomba-jamamigames` (→ `ehpomba-jamamigames.netlify.app`) |
 
@@ -19,7 +19,7 @@
 ## 1. Overview
 
 ### Elevator pitch
-Pick your favourite chibi hero (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga or Zé Rafael) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
+Pick your favourite chibi hero (Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga, Zé Rafael, Ballani, Xandão or Joacir) and keep them airborne with mid-air double-jumps through an endless sky of floating earth-and-brick pillars. One tap, one life, one more try.
 
 ### Genre
 One-button endless side-scroller (tap-to-hop). It uses the mechanic of the genre Flappy Bird made famous, but none of its identity.
@@ -463,7 +463,7 @@ Tile indices for each skin are in `assets.json` under `roles.pillarSkins` (grass
 
 ### 10.3 Characters (all cosmetic, all free)
 
-The roster is **Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga and Zé Rafael**, in that carousel order (Bia and Biel only decided by the creator on 2026-12-09; Adaibas and Marquinho added by the creator the same day; Cayo, Jão and Prince added on 2026-12-10, then Gaga and Zé Rafael). Their source art is in `Main Characters/custom characters/`. The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
+The roster is **Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga, Zé Rafael, Ballani, Xandão and Joacir**, in that carousel order (Bia and Biel only decided by the creator on 2026-12-09; Adaibas and Marquinho added by the creator the same day; Cayo, Jão and Prince added on 2026-12-10, then Gaga and Zé Rafael, then Ballani, Xandão and Joacir). Their source art is in `Main Characters/custom characters/`. The Pixel Adventure heroes were removed from the carousel; their art stays in the pack.
 
 | Character | Source | Animations available | Prep needed |
 |---|---|---|---|
@@ -476,6 +476,9 @@ The roster is **Bia, Biel, Adaibas, Marquinho, Cayo, Jão, Prince, Gaga and Zé 
 | **Prince** | `mainCharacters.prince`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A crowned hero in a red speed suit. His chest emblem was a well-known comic hero's logo, so it was repainted in all three sheets as a plain yellow bolt on the suit red (2026-12-10), drawn in whole cells of the sampling grid so the frames show it crisply. Prepared like Cayo; the crown makes him ~57 texels tall, 4 more than the others. Same pose mapping as Biel. |
 | **Gaga** | `mainCharacters.gaga`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A man in a suit and red tie with glasses, a crutch and a tennis racket. `idle.png` has a clean 8 px grid and is sampled every 16 px with the cells' inner halves on whole art pixels; the moves and crash sheets are fixed at 4.67 px, like Cayo's. In each crash pose the crutch and racket fly off as separate blobs, so each pose box includes its own two (poses 1 and 2's boxes are set by hand: a nearest-pose rule gave them to the neighbour). Same pose mapping as Biel. |
 | **Zé Rafael** | `mainCharacters.zerafael` (id `zerafael`: ids are lowercase): `idle.png`, `running.png` (the 8 move poses) and `crashing.png`. All transparent, ~1024-scale. | Full set | **Complete.** Zé, in a black-and-white striped shirt and glasses, is drawn **inside an elevator** in every pose. He is a normal player with the elevator as a picture around him (the creator's choice, 2026-12-10): Zé is sized like the others (~55 texels tall: moves and crash sampled every 2 px, the clean 4 px-grid idle every 8 px) and the elevator is drawn bigger around him (~97 texels tall), in bigger frames (`frameSize` 88 × 102). Each sheet's `feetInset` lowers the frames so Zé's feet, not the elevator's floor, stand on the feet line. The hitbox is the usual 22 × 42 around Zé, so the elevator passes through the pillars. As another racer's shadow he is drawn in his own colours at 0.35 alpha, since a black silhouette of the elevator would be a box. On the title, lobby and results the elevator is drawn behind the text. His shirt's shield crest looked like a real club's, so in `idle.png` it was repainted as a plain white star (2026-12-10); on the move and crash sheets it is a few source pixels that sampling doesn't keep. Same pose mapping as Biel. |
+| **Ballani** | `mainCharacters.ballani`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A footballer in a yellow and blue number 2 kit, holding a gold trophy (it flies off in the crash poses, and each crash pose box includes its own). Prepared like Gaga: `idle.png` has a clean 8 px grid and is sampled every 16 px, the moves and crash sheets are fixed at 4.67 px. The source art's kit maker logo, federation crest and the trophy's lettering are 1–3 texels in the game frames. Same pose mapping as Biel. |
+| **Xandão** | `mainCharacters.xandao`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** Long curly hair, a tie-dye shirt under a brown vest, a cross earring and a shoulder bag. Prepared like Gaga. Same pose mapping as Biel. |
+| **Joacir** | `mainCharacters.joacir`: `idle.png`, `moving.png` and `crashing.png`, laid out like Cayo's. All transparent, ~1024-scale. | Full set | **Complete.** A man in a navy polo holding a green "BEER" can (it flies off in the crash poses, and each crash pose box includes its own). Prepared like Gaga. Same pose mapping as Biel. |
 
 **Crash poses (every character, `crashing`, 6 frames, same layout for all):**
 
