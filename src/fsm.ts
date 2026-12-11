@@ -33,7 +33,7 @@ import { pt } from './strings';
 import { LOBBY_CHAR_FEET, MpUi, RESULTS_CHAR_FEET, type LobbyData, type ResultsData, type RevealState } from './ui/mp';
 
 export type State =
-  | 'title' | 'settings' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover'
+  | 'title' | 'settings' | 'charSelect' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover'
   | 'mpMenu' | 'lobby' | 'mpCountdown' | 'mpRacing' | 'podium';
 
 /** Multiplayer: send the own state every this many ticks (~15 Hz). */
@@ -166,6 +166,7 @@ export class Game {
     this.world = createWorld({ seed: 1, assist: false, easyStart: false });
 
     this.ui = new Ui(document.body, assets, this.font, {
+      singlePlayer: () => this.toCharSelect(),
       play: () => this.toReady(),
       prev: () => this.selectCharacter(-1),
       next: () => this.selectCharacter(1),
@@ -256,6 +257,7 @@ export class Game {
     if (this.landscape && this.state === 'playing') this.toPaused();
     // Rebuild the visible screen for the new size.
     if (this.state === 'title') this.showTitleUi();
+    else if (this.state === 'charSelect') this.showCharSelectUi();
     else if (this.state === 'settings') this.showSettingsUi();
     else if (this.state === 'gameover') this.showGameOverUi();
     else if (this.state === 'paused') this.ui.showPaused(this.countdownMs >= 0 ? Math.ceil(this.countdownMs / 1000) : null);
@@ -277,6 +279,7 @@ export class Game {
   toTitle(): void {
     this.set('title');
     this.mpUi.hideAll();
+    this.ui.hideCharSelect();
     this.ui.hideGameOver();
     this.ui.hidePaused();
     this.ui.hideSettings();
@@ -293,11 +296,27 @@ export class Game {
   private showTitleUi(): void {
     const d = this.save.data;
     this.ui.showTitle({
-      name: this.character.name,
-      charBest: this.save.charBest(this.character.id),
       overallBest: this.assist ? d.assistBest : d.bestScore,
       assist: this.assist,
       muted: d.settings.muted,
+    });
+  }
+
+  /** UM JOGADOR: the solo character pick. */
+  private toCharSelect(): void {
+    this.set('charSelect');
+    this.ui.hideTitle();
+    this.player.hidden = false;
+    this.player.setCharacter(this.art);
+    this.player.setMode('idle');
+    this.showCharSelectUi();
+  }
+
+  private showCharSelectUi(): void {
+    this.ui.showCharSelect({
+      name: this.character.name,
+      charBest: this.save.charBest(this.character.id),
+      assist: this.assist,
     });
   }
 
@@ -311,7 +330,7 @@ export class Game {
     if (this.state === 'lobby') {
       this.session?.setCharacter(this.character.id);
       if (this.session) this.mpUi.updateLobby(this.lobbyData());
-    } else if (this.state === 'title') this.showTitleUi();
+    } else if (this.state === 'charSelect') this.showCharSelectUi();
   }
 
   private openSettings(): void {
@@ -371,6 +390,7 @@ export class Game {
   toReady(): void {
     this.set('ready');
     this.ui.hideTitle();
+    this.ui.hideCharSelect();
     this.ui.hideGameOver();
     this.ui.hidePaused();
     this.ui.hideSettings();
@@ -1091,10 +1111,10 @@ export class Game {
     window.addEventListener('blur', () => this.toPaused());
     const canvas = this.stage.canvas;
     canvas.addEventListener('pointerdown', (e) => {
-      if (this.state === 'title') this.swipeX = e.clientX;
+      if (this.state === 'charSelect') this.swipeX = e.clientX;
     });
     window.addEventListener('pointerup', (e) => {
-      if (this.state !== 'title' || this.swipeX === null) return;
+      if (this.state !== 'charSelect' || this.swipeX === null) return;
       const dx = e.clientX - this.swipeX;
       this.swipeX = null;
       if (Math.abs(dx) > 40) {
@@ -1148,6 +1168,7 @@ export class Game {
     switch (this.state) {
       case 'title':
       case 'settings':
+      case 'charSelect':
       case 'mpMenu':
       case 'lobby':
       case 'podium':
@@ -1257,15 +1278,15 @@ export class Game {
     this.bg.draw(d, v, dt, scroll);
     if (inRun) this.course.draw(d, v, w, alpha, dt, frozen || this.state === 'gameover' || this.state === 'paused');
 
-    if (this.state === 'title' || this.state === 'settings') {
+    if (this.state === 'title' || this.state === 'settings' || this.state === 'mpMenu') {
+      // No character on these screens.
+    } else if (this.state === 'charSelect') {
       // Carousel: the selected character at 2× on a small grass platform.
       const cx = Math.round(v.viewW / 2);
       const cy = 140; // feet on the platform at 186; the name sits below it at 222
       this.player.draw(cp, cx, cy, 0, { zoom: 2, layer: L.player });
       const top = cy + FEET_DY * 2;
       for (let k = 0; k < 3; k++) d.spriteTL(L.ground, this.titleGrass[k], cx - 48 + k * 32, top, { scale: 2 });
-    } else if (this.state === 'mpMenu') {
-      // No character on this screen.
     } else if (this.state === 'podium') {
       // The winner(s), side by side, while they celebrate.
       if (this.reveal.winner) {

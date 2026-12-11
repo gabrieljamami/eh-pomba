@@ -12,11 +12,16 @@ import { pt } from '../strings';
 import { iconCanvas, type IconName } from './icons';
 
 export interface TitleData {
-  name: string;
-  charBest: number;
   overallBest: number;
   assist: boolean;
   muted: boolean;
+}
+
+/** The solo character pick (opened from UM JOGADOR). */
+export interface CharSelectData {
+  name: string;
+  charBest: number;
+  assist: boolean;
 }
 
 export interface GameOverData {
@@ -45,6 +50,9 @@ export interface SettingsData {
 export type SettingKey = 'music' | 'sfx' | 'haptics' | 'reducedMotion' | 'assist' | 'hazardOutline';
 
 export interface UiHandlers {
+  /** Title: UM JOGADOR, to the character pick. */
+  singlePlayer(): void;
+  /** Character pick: play the solo run. */
   play(): void;
   prev(): void;
   next(): void;
@@ -106,6 +114,7 @@ export class Ui {
   readonly root: HTMLDivElement;
   private layout!: Layout;
   private title: HTMLDivElement;
+  private charSelect: HTMLDivElement;
   private settings: HTMLDivElement;
   private gameOver: HTMLDivElement;
   private paused: HTMLDivElement;
@@ -122,13 +131,14 @@ export class Ui {
   ) {
     this.root = el('div', 'ui', host);
     this.title = el('div', 'screen', this.root);
+    this.charSelect = el('div', 'screen', this.root);
     this.settings = el('div', 'screen modal', this.root);
     this.gameOver = el('div', 'screen', this.root);
     this.paused = el('div', 'screen dim', this.root);
     this.rotate = el('div', 'rotate', host);
     this.tap = el('div', 'tapicon', this.root);
     this.debug = el('div', 'debug', host);
-    for (const s of [this.title, this.settings, this.gameOver, this.paused]) s.hidden = true;
+    for (const s of [this.title, this.charSelect, this.settings, this.gameOver, this.paused]) s.hidden = true;
     this.rotate.hidden = true;
     this.tap.hidden = true;
     this.debug.hidden = true;
@@ -246,43 +256,21 @@ export class Ui {
     this.logo.classList.add('logo');
     t.appendChild(this.logo);
 
-    // Character area: tapping the character = Play.
-    const charHit = el('button', 'btn ghost', t);
-    charHit.setAttribute('aria-label', pt.a11y.play);
-    Object.assign(charHit.style, { width: '100px', height: '108px' });
-    this.at(charHit, 'center', 78);
-    charHit.addEventListener('pointerdown', (e) => e.stopPropagation());
-    charHit.addEventListener('click', () => {
-      this.h.uiTap();
-      this.h.play();
-    });
-
-    const prev = this.packButton('previous', 2, pt.a11y.previous, this.h.prev, t);
-    this.at(prev, 4, 128);
-    const next = this.packButton('next', 2, pt.a11y.next, this.h.next, t);
-    next.style.position = 'absolute';
-    next.style.right = '4px';
-    next.style.top = `${128 + this.layout.topExtra}px`;
-
-    t.appendChild(this.at(this.text(d.name, 2), 'center', 222));
-    if (d.charBest > 0 && !d.assist) t.appendChild(this.at(this.text(`${pt.best} ${d.charBest}`, 2), 'center', 242));
-
     const best = d.overallBest; // the assist best when assist mode is on
     if (best > 0) {
       const row = el('div', 'row');
       if (d.assist) row.appendChild(sized(iconCanvas('turtle'), 2));
       row.appendChild(this.text(`${d.assist ? pt.assistBest : pt.best} ${best}`, 2, { maxChars: 20 }));
-      t.appendChild(this.at(row, 'center', 262));
+      t.appendChild(this.at(row, 'center', 90));
     }
 
-    // Menu: single player (the classic run), then multiplayer rooms and team rooms side by side
-    // (1×: three 2× buttons don't fit above the corner buttons on a 384 lp tall view).
-    const menu = el('div', 'menu', t);
-    this.textButton(pt.singlePlayer, this.h.play, menu);
-    const mp = el('div', 'row menu-mp', menu);
-    this.textButton(pt.multiplayer, this.h.multiplayer, mp, { scale: 1 });
-    this.textButton(pt.teamsMode, this.h.teams, mp, { scale: 1 });
-    this.at(menu, 'center', 286);
+    // Menu: one button per row, all as wide as the widest (MULTIJOGADOR), well above the
+    // settings and sound buttons in the bottom corners.
+    const menu = el('div', 'menu stack', t);
+    this.textButton(pt.singlePlayer, this.h.singlePlayer, menu, { scale: 2 });
+    this.textButton(pt.multiplayer, this.h.multiplayer, menu, { scale: 2 });
+    this.textButton(pt.teamsMode, this.h.teams, menu, { scale: 2 });
+    this.at(menu, 'center', 128);
 
     const settings = this.packButton('settings', 2, pt.a11y.settings, this.h.openSettings, t);
     settings.style.position = 'absolute';
@@ -307,6 +295,49 @@ export class Ui {
 
   hideTitle(): void {
     this.title.hidden = true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Character pick (solo)
+  // -------------------------------------------------------------------------
+
+  /** The carousel: the character itself is drawn by the game (Game.render) at 2× on grass. */
+  showCharSelect(d: CharSelectData): void {
+    const t = this.charSelect;
+    t.replaceChildren();
+    t.hidden = false;
+    t.appendChild(this.at(this.text(pt.pickCharacter, 2, { maxChars: 12 }), 'center', 16));
+
+    // Character area: tapping the character = Play.
+    const charHit = el('button', 'btn ghost', t);
+    charHit.setAttribute('aria-label', pt.a11y.play);
+    Object.assign(charHit.style, { width: '100px', height: '108px' });
+    this.at(charHit, 'center', 78);
+    charHit.addEventListener('pointerdown', (e) => e.stopPropagation());
+    charHit.addEventListener('click', () => {
+      this.h.uiTap();
+      this.h.play();
+    });
+
+    const prev = this.packButton('previous', 2, pt.a11y.previous, this.h.prev, t);
+    this.at(prev, 4, 128);
+    const next = this.packButton('next', 2, pt.a11y.next, this.h.next, t);
+    next.style.position = 'absolute';
+    next.style.right = '4px';
+    next.style.top = `${128 + this.layout.topExtra}px`;
+
+    t.appendChild(this.at(this.text(d.name, 2), 'center', 222));
+    if (d.charBest > 0 && !d.assist) t.appendChild(this.at(this.text(`${pt.best} ${d.charBest}`, 2), 'center', 242));
+
+    const play = this.textButton(pt.play, this.h.play, t, { scale: 2, variant: 'go' });
+    this.at(play, 'center', 266);
+
+    const back = this.packButton('back', 2, pt.a11y.home, this.h.home, t);
+    Object.assign(back.style, { position: 'absolute', left: '6px', bottom: 'calc(6px + var(--safe-bottom))' });
+  }
+
+  hideCharSelect(): void {
+    this.charSelect.hidden = true;
   }
 
   // -------------------------------------------------------------------------

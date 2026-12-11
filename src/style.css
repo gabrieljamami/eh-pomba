@@ -310,12 +310,13 @@ canvas#game {
   align-items: center;
   gap: 4px;
 }
-/* The title's MULTIJOGADOR and TIME X TIME, side by side at 1x. */
-.menu-mp {
-  gap: 4px;
+/* The title menu: one button per row, all as wide as the widest. */
+.menu.stack {
+  align-items: stretch;
+  gap: 8px;
 }
-.menu-mp .tbtn {
-  padding: 4px 4px;
+.menu.stack .tbtn {
+  padding: 4px 8px;
 }
 
 /* Bitmap-text buttons on a panel-coloured plate. */

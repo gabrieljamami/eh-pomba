@@ -262,7 +262,7 @@ Scroll speed changes are eased over 0.5 s (no sudden jumps). Gap and spacing onl
 
 ### 8.5 Ambient
 - Parallax layers drift (§10.2). Clouds keep drifting slowly on Title and Game Over (the world never looks "dead").
-- The character's idle animation plays on Title and Ready.
+- The character's idle animation plays on the Character pick and Ready.
 - Saws spin, and sliding pairs' chains sway (visual only).
 
 ---
@@ -275,7 +275,9 @@ stateDiagram-v2
     Boot --> Title: assets loaded
     Title --> Settings: Settings button
     Settings --> Title: Close
-    Title --> Ready: UM JOGADOR / tap character
+    Title --> CharSelect: UM JOGADOR
+    CharSelect --> Ready: JOGAR / tap character
+    CharSelect --> Title: Back
     Title --> MpMenu: MULTIJOGADOR / TIME X TIME (team rooms)
     MpMenu --> Lobby: CRIAR SALA / ENTRAR (code)
     MpMenu --> MpRacing: ENTRAR mid-race (watch, play the next round)
@@ -304,14 +306,17 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 |---|---|---|
 | **Boot** | Progress bar | A thin pixel bar in the centre over the sky colour. Usually gone in < 1 s. |
 | **Title** | Logo "EH POMBA!" | Bitmap font at 3×, white with a 1 lp dark shadow, in the top third. Gentle 2 lp bob. At 9 glyphs it is 216 lp wide, the full play width. |
-| | Character carousel | The selected character at 3× scale playing `idle`, standing on a small grass tile. ◀ `Previous` / `Next` ▶ buttons on each side. Swiping left/right also works. The name below it (e.g. "BIEL", "NINJA FROG": pack heroes keep their pack names) and that character's best ("RECORDE 34"). Tapping the character = Play. |
-| | Menu buttons | Two bitmap-text buttons below the carousel: **UM JOGADOR** (solo, → Ready) and **MULTIJOGADOR** (→ Multiplayer menu). |
-| | Best score | "RECORDE 41" (overall), small, above the Play button. Hidden if 0. |
+| | Best score | "RECORDE 41" (overall) at 2× under the logo. Hidden if 0. |
+| | Menu buttons | Three bitmap-text buttons at 2×, one per row and all as wide as the widest (MULTIJOGADOR): **UM JOGADOR** (→ Character pick), **MULTIJOGADOR** (→ Multiplayer menu) and **TIME X TIME** (→ Multiplayer menu for team rooms). They sit in the upper half, clear of the corner buttons. No character on this screen. |
 | | Settings button | `Settings.png`, bottom-left. |
 | | Sound toggle | `Volume.png`, bottom-right. Mutes all audio, with a crossed-out state. |
 | **Settings** (modal) | Volume | First row: "VOLUME", then − / a 10-block gold bar / + (steps of 10 %, saved as `settings.volume` 0–10, default 10). It scales all game audio (`sound.setVolume`), not the voice chat. |
 | | Toggles | Music on/off, SFX on/off, Haptics on/off (hidden on iOS), Reduced motion, Assist mode, Hazard outlines. Each row: an icon + its pt-BR label (§9.1) + a pixel checkbox. |
 | | Close button | `Close.png`, top-right of the panel. |
+| **Character pick** (solo, from UM JOGADOR) | Heading | "ESCOLHA SEU PERSONAGEM" at 2× (two lines) at the top. |
+| | Character carousel | The selected character at 2× playing `idle`, standing on a small grass tile. ◀ `Previous` / `Next` ▶ buttons on each side. Swiping left/right also works. The name below it (e.g. "BIEL") and that character's best ("RECORDE 34"). Tapping the character = Play. Multiplayer players pick in the lobby instead. |
+| | Play button | A green **JOGAR** button under the name (→ Ready). |
+| | Back | `Back.png`, bottom-left → Title. |
 | **Ready** | Character | Hovering at (56, 168) with an idle bob. |
 | | Tap icon | A pixel finger icon pulsing (scale 1 ↔ 1.15, 0.6 s) under the character. Shown on the first 3 runs, and again after 3 zero-score runs. No text. |
 | | Score | "0" at the top, to show where the score will be. |
@@ -321,8 +326,7 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 | | Best | "RECORDE n", with a gold "NOVO!" tag if beaten (overall or character). |
 | | Character best | The character in its dazed pose (Bia/Biel: crash pose 6, sitting with stars; pack heroes: the last `hit` frame) at 2×, next to its best. |
 | | Restart button | `Restart.png` at 3×, centred. Tapping anywhere outside Home does the same. |
-| | Home button | `Back.png` → Title (to change character or settings). |
-| **Title** | Menu | **UM JOGADOR** at 2×, and under it **MULTIJOGADOR** and **TIME X TIME** side by side at 1× (three 2× buttons don't fit above the corner buttons on a 384 lp tall view). |
+| | Home button | `Back.png` → Title (settings, or UM JOGADOR to change character). |
 | **Multiplayer menu** | Name field | "SEU NOME", 1–10 characters, filtered as you type to the font's characters (uppercase; accents kept; others folded or dropped). Saved as `playerName`. |
 | | Create / join | **CRIAR SALA** (asks the server for a 5-character code; the room starts in Normal and the host picks the mode inside it), or a code field + **ENTRAR**. A `?sala=CODE` link opens this screen with the code filled in. Errors show below in pt-BR. Opened from **TIME X TIME**, the title reads "TIME X TIME" and CRIAR SALA makes a team room; ENTRAR joins any room, whatever its kind. |
 | | Back | `Back.png` → Title. |
@@ -391,6 +395,7 @@ The whole game is in Brazilian Portuguese. All strings live in one module (`src/
 | `paused` | PAUSADO | Auto-pause overlay |
 | Character names | BIA, BIEL, ADAIBAS, MARQUINHO | Carousel |
 | `singlePlayer` / `multiplayer` / `teamsMode` | UM JOGADOR / MULTIJOGADOR / TIME X TIME | Title menu (`teamsMode` is also the team rooms' menu title) |
+| `pickCharacter` / `play` | ESCOLHA SEU PERSONAGEM / JOGAR | Character pick heading and play button |
 | `teams.*` | VERMELHO, AZUL, VENCEU!, EMPATE!, PRECISA DE 1 EM CADA TIME, TROCAR | Team rooms: lobby and results |
 | `yourName`, `createRoom`, `roomCode`, `join` | SEU NOME, CRIAR SALA, CÓDIGO DA SALA, ENTRAR | Multiplayer menu |
 | `connecting` | CONECTANDO... | Multiplayer menu |

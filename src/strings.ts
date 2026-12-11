@@ -22,6 +22,9 @@ export const pt = {
   paused: 'PAUSADO',
   // Menu and multiplayer
   singlePlayer: 'UM JOGADOR',
+  /** The solo character pick's title, and its play button. */
+  pickCharacter: 'ESCOLHA SEU PERSONAGEM',
+  play: 'JOGAR',
   multiplayer: 'MULTIJOGADOR',
   /** Team rooms (red x blue). */
   teamsMode: 'TIME X TIME',
