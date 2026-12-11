@@ -186,9 +186,10 @@ export type ServerMsg =
   | { t: 'rtc'; from: string; data: RtcSignal }
   /**
    * Vaquinha: a racer died. `respawn`: took a life from the pool (`used` so far); else eliminated.
-   * Team rooms: `team` is the racer's team and `pool` that team's pool.
+   * Team rooms: `team` is the racer's team and `pool` that team's pool. `lag` (with a respawn):
+   * the lag the racer comes back with, picked by the server so it is clear of every other racer.
    */
-  | { t: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean; team?: Team };
+  | { t: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean; team?: Team; lag?: number };
 
 /** WebSocket close code the server uses after an error message (4000–4999 are app codes). */
 export const CLOSE_ERROR = 4000;

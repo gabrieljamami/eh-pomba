@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RoomCore, rank, rankVaquinha, teamTotals, type Conn } from '../server/src/roomCore';
+import { RESPAWN_TICKS } from '../src/config';
 import {
   COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, START_STAGGER_TICKS, teamWinner, type Mode, type ServerMsg,
   type Team,
@@ -341,7 +342,8 @@ describe('vaquinha', () => {
   it('takes a life per death (anyone, any number of times), then eliminates', () => {
     const { room, conns, ids, die } = race(2);
     die(1, 1);
-    expect(conns[0].last('life')).toEqual({ t: 'life', id: ids[1], name: 'JOGADOR 1', pool: 1, used: 1, respawn: true });
+    // Its lag: the staggered start (45: second of two) plus the respawn wait.
+    expect(conns[0].last('life')).toEqual({ t: 'life', id: ids[1], name: 'JOGADOR 1', pool: 1, used: 1, respawn: true, lag: 45 + RESPAWN_TICKS });
     die(1, 1); // the same death again: ignored
     expect(room.pool).toBe(1);
     die(1, 2);
@@ -351,6 +353,25 @@ describe('vaquinha', () => {
     expect(conns[0].last('life')).toMatchObject({ id: ids[1], respawn: false });
     expect(conns[0].last('room')!.room.players[1].alive).toBe(false);
     expect(room.phase).toBe('racing');
+  });
+
+  it('brings a respawn back clear of every other racer (START_STAGGER_TICKS apart)', () => {
+    const { room, conns, ids, die } = race(3);
+    // Racer 0 set off first (lag 0); the others fly with lags 200 and 270 (e.g. after respawns).
+    expect(conns[0].last('start')!.starts![ids[0]]).toBe(0);
+    room.message(ids[1], { t: 'state', tick: 50, y: 100, vy: 0, alive: true, score: 0, lag: 200 });
+    room.message(ids[2], { t: 'state', tick: 50, y: 100, vy: 0, alive: true, score: 0, lag: 270 });
+    // 0 + RESPAWN_TICKS = 180 is within 45 of 200; 245 is within 45 of 270; 315 is clear.
+    die(0, 1);
+    expect(conns[0].last('life')!.lag).toBe(315);
+    // Racer 1 dies too: 200 + 180 = 380 is clear of 270 and of racer 0's coming 315.
+    die(1, 1);
+    expect(conns[0].last('life')!.lag).toBe(380);
+    // A racer waiting to respawn keeps the lag it was given, whatever it reports meanwhile.
+    room.message(ids[0], { t: 'state', tick: 100, y: 100, vy: 0, alive: false, score: 0, lag: 400 });
+    room.message(ids[2], { t: 'died', tick: 300, score: 0, n: 1 });
+    // 270 + 180 = 450: clear of 315 and 380.
+    expect(conns[0].last('life')!.lag).toBe(450);
   });
 
   it('ignores alive: false in states (waiting to respawn) and relays the lag', () => {
@@ -452,7 +473,7 @@ describe('team rooms', () => {
     expect(conns[0].last('start')).toMatchObject({ teams: true, pools: { red: 3, blue: 2 } });
     expect(conns[0].last('room')!.room.pools).toEqual({ red: 3, blue: 2 });
     die(3, 1);
-    expect(conns[0].last('life')).toEqual({ t: 'life', id: ids[3], name: 'JOGADOR 3', pool: 1, used: 1, respawn: true, team: 'blue' });
+    expect(conns[0].last('life')).toMatchObject({ t: 'life', id: ids[3], name: 'JOGADOR 3', pool: 1, used: 1, respawn: true, team: 'blue' });
     die(4, 1);
     expect(room.pools).toEqual({ red: 3, blue: 0 });
     die(4, 2, 5); // blue's pool is empty: out, while red still has 3 lives

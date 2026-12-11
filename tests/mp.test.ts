@@ -149,6 +149,20 @@ describe('vaquinha race', () => {
     expect(race.currentLag(at(d + RESPAWN_TICKS + 30))).toBe(RESPAWN_TICKS);
   });
 
+  it('comes back with the lag the server picked (clear of the others)', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 2);
+    race.advance(at(150), () => false, () => {});
+    const d = race.myDeathTick!;
+    race.onLife('p1', 1, 1, true, at(d + 10), undefined, RESPAWN_TICKS + 45);
+    expect(race.respawnAt).toBeCloseTo(at(d + RESPAWN_TICKS + 45));
+    race.advance(at(d + RESPAWN_TICKS + 30), () => false, () => {});
+    expect(race.alive).toBe(false); // the usual wait is over, but not the server's
+    race.advance(at(d + RESPAWN_TICKS + 45) + 1, () => false, () => {});
+    expect(race.alive).toBe(true);
+    expect(race.lag).toBe(RESPAWN_TICKS + 45);
+    expect(race.world.tick).toBe(d);
+  });
+
   it('respawns at once when the life is granted after the wait', () => {
     const race = new MpRace(42, 1000, racers, 'p1', 'vaquinha', 2);
     race.advance(at(150), () => false, () => {});

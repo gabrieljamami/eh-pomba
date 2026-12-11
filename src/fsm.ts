@@ -128,8 +128,11 @@ export class Game {
   private names: NamesBar;
   private session: MpSession | null = null;
   private race: MpRace | null = null;
-  /** Other racers' views; `flying`: set off (staggered start), so flying rather than hovering. */
-  private remoteViews = new Map<string, { view: PlayerView; hops: number; flying: boolean }>();
+  /**
+   * Other racers' views; `flying`: set off (staggered start), so flying rather than hovering;
+   * `bodyTick`: dead, the course tick it lies at (it stays there while the course moves on).
+   */
+  private remoteViews = new Map<string, { view: PlayerView; hops: number; flying: boolean; bodyTick: number | null }>();
   private menuError: string | null = null;
   private menuBusy = false;
   private menuCode = '';
@@ -771,7 +774,7 @@ export class Game {
         this.toMpCountdown(e.seed, e.startAtLocal, e.racers, e.mode, e.pool, e.teams, e.pools, e.starts);
         break;
       case 'life':
-        this.onLife(e.id, e.name, e.pool, e.used, e.respawn, e.team);
+        this.onLife(e.id, e.name, e.pool, e.used, e.respawn, e.team, e.lag);
         break;
       case 'states':
         this.race?.addStates(e.list);
@@ -893,7 +896,7 @@ export class Game {
       const view = new PlayerView();
       view.setCharacter(this.arts.get(r.characterId) ?? this.art);
       view.setMode('idle');
-      this.remoteViews.set(r.id, { view, hops: 0, flying: false });
+      this.remoteViews.set(r.id, { view, hops: 0, flying: false, bodyTick: null });
     }
     if (s.room) this.race.setRoom(s.room.players);
     this.knownIds = new Set(s.room?.players.map((p) => p.id) ?? []);
@@ -1001,6 +1004,8 @@ export class Game {
       s?.sendState(w.tick, w.y, w.vy, false, race.myScore, race.currentLag(now));
       s?.sendDied(race.myDeathTick ?? w.tick, race.myScore, race.vaquinha ? race.deaths : undefined);
       this.crashFx();
+      // Out of the race (Normal, or Vaquinha with the pool empty): lands and stays on the ground.
+      if (!race.vaquinha || race.pool === 0) this.player.ground();
       this.deadMs = 0;
     }
     if (!w.alive) this.deadMs += dt;
@@ -1052,11 +1057,13 @@ export class Game {
    * Vaquinha: the server's answer to a death (anyone's): the pool, a message, maybe a respawn.
    * Team rooms: `team` is the racer's team, and `pool` that team's pool.
    */
-  private onLife(id: string, name: string, pool: number, used: number, granted: boolean, team?: Team): void {
+  private onLife(id: string, name: string, pool: number, used: number, granted: boolean, team?: Team, lag?: number): void {
     const race = this.race;
     if (!race || !race.vaquinha) return;
     const before = race.pool;
-    const mine = race.onLife(id, pool, used, granted, performance.now(), team);
+    const mine = race.onLife(id, pool, used, granted, performance.now(), team, lag);
+    // Out: the fall stops on the ground and the body stays there.
+    if (mine && !granted) this.player.ground();
     // Team rooms: the counter (and its warning tap) is the own team's pool only.
     const counted = !race.teams || (team ?? race.teamOf(id)) === race.viewTeam;
     // Under the names bar and the pool counter (with its warning line).
@@ -1252,25 +1259,32 @@ export class Game {
       const lastAt = last ? last.tick + (last.lag ?? 0) : 0;
       if (!r.alive && !r.deathShown && (!last || last.alive || t >= lastAt)) {
         r.deathShown = true;
-        rv.view.die(y, true);
+        // The body stays where it was drawn on the course; out of the race, on the ground.
+        rv.bodyTick = race.clock(now) - race.remoteLag(r);
+        rv.view.die(y, true, !race.vaquinha || r.out);
       }
+      // Vaquinha: its death turned out to be the last one.
+      if (r.deathShown && r.out && !rv.view.isGrounded) rv.view.ground();
       // Vaquinha: back from a respawn.
       if (r.alive && r.deathShown) {
         r.deathShown = false;
         r.diedAt = null;
+        rv.bodyTick = null;
         rv.view.setMode('fly');
       }
-      if (!watching) {
+      if (watching && r.id === race.watchId) {
+        rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0);
+        if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12, r.team);
+      } else if (!watching || rv.view.isGrounded) {
+        // While you watch, the others go away but the ones out of the race stay on the ground.
         // Both still on the start line: it would sit right on you, so it shows once one of you sets off.
         if (waiting && !this.ownGo) continue;
-        const x = Math.round(PLAYER_X + race.remoteOffset(r, now, myTick));
+        const dx = rv.bodyTick !== null ? race.scrollAt(rv.bodyTick) - race.scrollAt(myTick) : race.remoteOffset(r, now, myTick);
+        const x = Math.round(PLAYER_X + dx);
         if (x < -40 || x > this.stage.layout.viewW + 40) continue;
         // In their own colours, under the own player, with their name over the head.
         rv.view.draw(cp, x, y, pos?.vy ?? 0, { layer: L.player - 0.5 });
         if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12, r.team, x);
-      } else if (r.id === race.watchId) {
-        rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0);
-        if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12, r.team);
       }
     }
   }
@@ -1524,7 +1538,13 @@ export class Game {
       // (Reduced motion: steadily faded instead.)
       const invuln = w.alive && w.tick < w.invulnUntil;
       const fade = !invuln ? 1 : this.reducedMotion ? 0.5 : Math.floor(now / 100) % 2 === 0 ? 0.3 : 1;
-      this.player.draw(cp, PLAYER_X, y, w.vy, fade < 1 ? { alpha: fade } : {});
+      // Out of the race: your body lies where you crashed, and the course (yours, or the
+      // watched player's) moves on past it.
+      const race = this.race!;
+      const bx = this.player.isGrounded && race.myDeathTick !== null
+        ? Math.round(PLAYER_X + race.scrollAt(race.myDeathTick) - race.scrollAt(w.tick - 1 + race.alpha(now)))
+        : PLAYER_X;
+      this.player.draw(cp, bx, y, w.vy, fade < 1 ? { alpha: fade } : {});
       if (w.alive) this.drawMarker(d, y);
     } else if (this.state === 'kissScene') {
       // The easter egg's scene: only its two characters, no player.

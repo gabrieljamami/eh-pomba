@@ -91,6 +91,8 @@ export class MpRace {
   deaths = 0;
   /** Vaquinha: local time the own player comes back (a life was granted), else null. */
   respawnAt: number | null = null;
+  /** Vaquinha: the lag the server gave the coming respawn (clear of every other racer), if any. */
+  private respawnLag: number | null = null;
   /** Vaquinha: the own player is out (died with the pool empty). */
   out = false;
   /** A course with no player, stepped on demand: scrolls[t] is the course scroll at tick t. */
@@ -226,7 +228,9 @@ export class MpRace {
     if (this.respawnAt !== null && now >= this.respawnAt && !w.alive) {
       this.respawnAt = null;
       respawn(w, INVULN_TICKS);
-      this.lag = Math.max(0, Math.floor(this.clock(now)) - w.tick);
+      // The server's lag, so the course lines up exactly where it said (a late frame catches up).
+      this.lag = this.respawnLag ?? Math.max(0, Math.floor(this.clock(now)) - w.tick);
+      this.respawnLag = null;
       onRespawn();
     }
     // Watching a player further behind on the course (it set off later, or respawned) means
@@ -255,9 +259,9 @@ export class MpRace {
 
   /**
    * Vaquinha: the server's answer to a death. `team` (team rooms): the racer's team, whose pool
-   * `pool` is. Returns whether it was about the own player.
+   * `pool` is; `lag`: the lag the respawn comes back with. Returns whether it was about the own player.
    */
-  onLife(id: string, pool: number, used: number, granted: boolean, now: number, team?: Team): boolean {
+  onLife(id: string, pool: number, used: number, granted: boolean, now: number, team?: Team, lag?: number): boolean {
     const t = team ?? this.teamOf(id);
     if (this.teams && t) this.pools[t] = pool;
     else this.sharedPool = pool;
@@ -271,9 +275,22 @@ export class MpRace {
       return false;
     }
     if (granted) {
-      // RESPAWN_TICKS after the death on the race clock (at once if the answer came late).
-      const deathAt = this.startAtLocal + ((this.myDeathTick ?? this.world.tick) + this.lag) * TICK_MS;
-      this.respawnAt = Math.max(now, deathAt + RESPAWN_TICKS * TICK_MS);
+      const death = this.myDeathTick ?? this.world.tick;
+      if (lag !== undefined) {
+        // Back when the race clock reaches the death tick plus the server's lag: RESPAWN_TICKS
+        // or more after the death, on a spot of the course no one else is on at the time.
+        this.respawnAt = this.startAtLocal + (death + lag) * TICK_MS;
+        this.respawnLag = lag;
+      } else {
+        // RESPAWN_TICKS after the death on the race clock.
+        this.respawnAt = this.startAtLocal + (death + this.lag + RESPAWN_TICKS) * TICK_MS;
+        this.respawnLag = null;
+      }
+      // At once if the answer came late (with the lag that gives).
+      if (this.respawnAt < now) {
+        this.respawnAt = now;
+        this.respawnLag = null;
+      }
     } else {
       this.out = true;
       this.respawnAt = null;

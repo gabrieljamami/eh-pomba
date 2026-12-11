@@ -19,7 +19,7 @@
  * Voice chat: each
  * player's mic flag is in the room info, and WebRTC signals are relayed between two players.
  */
-import { TICK_MS } from '../../src/config';
+import { RESPAWN_TICKS, TICK_MS } from '../../src/config';
 import {
   CHAT_BURST, CHAT_KEEP, CHAT_WINDOW_MS, CLOSE_ERROR, COUNTDOWN_MS, isCharacterId, MAX_PLAYERS,
   MIN_PLAYERS_TO_START, RTC_BURST, RTC_WINDOW_MS, SILENCE_MS, START_MARGIN_MS, START_STAGGER_TICKS,
@@ -67,6 +67,11 @@ interface Racer {
   team?: Team;
   /** Staggered start: race-clock ticks after the start this racer sets off (its course runs that far behind). */
   startTick: number;
+  /**
+   * Ticks its course runs behind the race clock: the start tick, then (Vaquinha) the lag each
+   * respawn was given. Two racers with the same lag would fly on the same spot.
+   */
+  lag: number;
 }
 
 export class RoomCore {
@@ -273,6 +278,8 @@ export class RoomCore {
         // Every mode: the staggered start lags each course; Vaquinha respawns add to it.
         const lag = Math.max(0, Math.floor(msg.lag ?? 0));
         r.pending = { id, tick: Math.floor(msg.tick), lag, y: msg.y, vy: msg.vy, alive: msg.alive, score: r.score };
+        // Flying: its real lag (a racer waiting to respawn keeps the one it was given).
+        if (msg.alive) r.lag = lag;
         // Vaquinha: a player waiting to respawn reports alive: false; only 'died' counts a death.
         if (!msg.alive && this.mode === 'normal') this.died(id, msg.tick, msg.score);
         break;
@@ -329,6 +336,7 @@ export class RoomCore {
         lastHeard: this.startAt, lastTick: 0, pending: null, deaths: 0, lives: 0, outAt: 0,
         ...(this.teams ? { team: p.team } : {}),
         startTick: slot.get(p.id) ?? 0,
+        lag: slot.get(p.id) ?? 0,
       });
     }
     const vaquinha = this.mode === 'vaquinha';
@@ -342,6 +350,23 @@ export class RoomCore {
       ...this.teamStart(), starts: this.starts(),
     });
     this.broadcastRoom();
+  }
+
+  /**
+   * Vaquinha: the lag a respawning racer comes back with. At least RESPAWN_TICKS more than it
+   * had (the wait), and then later still, if need be, so it is START_STAGGER_TICKS clear of every
+   * racer still in the race (flying or waiting to respawn): it never comes back on top of anyone.
+   */
+  private respawnLag(r: Racer): number {
+    const others: number[] = [];
+    for (const o of this.racers.values()) if (o !== r && o.alive) others.push(o.lag);
+    let lag = r.lag + RESPAWN_TICKS;
+    for (let n = 0; n <= others.length; n++) {
+      const near = others.filter((o) => Math.abs(o - lag) < START_STAGGER_TICKS);
+      if (!near.length) break;
+      lag = Math.max(...near) + START_STAGGER_TICKS;
+    }
+    return lag;
   }
 
   /** Staggered start: each racer's start tick. */
@@ -374,7 +399,8 @@ export class RoomCore {
         else this.pool--;
         r.lives++;
         const pool = t ? this.pools[t] : this.pool;
-        this.broadcast({ t: 'life', id, name: r.name, pool, used: r.lives, respawn: true, ...team });
+        r.lag = this.respawnLag(r);
+        this.broadcast({ t: 'life', id, name: r.name, pool, used: r.lives, respawn: true, ...team, lag: r.lag });
         this.broadcastRoom();
         return;
       }

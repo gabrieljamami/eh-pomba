@@ -338,6 +338,9 @@ export class PlayerView {
   private deadY = 0;
   private deadVy = 0;
   private deadRot = 0;
+  /** Multiplayer, out of the race: the fall stops on the ground and it stays there, dazed. */
+  private grounded = false;
+  private landed = false;
   private flashMs = 0;
   hidden = false;
 
@@ -356,14 +359,29 @@ export class PlayerView {
     this.hopT = 0;
   }
 
-  /** Starts the death sequence at the player's current y (render-only animation). */
-  die(y: number, reducedMotion: boolean): void {
+  /**
+   * Starts the death sequence at the player's current y (render-only animation). `ground`: out
+   * of the race, so it lands on the ground and stays there in its dazed pose (see ground()).
+   */
+  die(y: number, reducedMotion: boolean, ground = false): void {
     this.mode = 'dead';
     this.deadT = 0;
     this.deadY = y;
     this.deadVy = -Math.sqrt(2 * DEATH_GRAVITY * DEATH_POP); // pops up, then falls with gravity
     this.deadRot = this.rot;
     this.flashMs = reducedMotion ? 0 : 34; // 2 frames of pure white
+    this.grounded = ground;
+    this.landed = false;
+  }
+
+  /** A death turned out to be the last (no life left): the fall now stops on the ground. */
+  ground(): void {
+    this.grounded = true;
+  }
+
+  /** Lies on the ground for good (or is falling there). */
+  get isGrounded(): boolean {
+    return this.mode === 'dead' && this.grounded;
   }
 
   update(dtMs: number, frozen: boolean): void {
@@ -372,10 +390,19 @@ export class PlayerView {
     if (this.flashMs > 0) this.flashMs -= dtMs;
     if (this.mode === 'dead' && !frozen) {
       this.deadT += dtMs;
+      if (this.landed) return;
       const dt = dtMs / 1000;
       this.deadVy += DEATH_GRAVITY * dt;
       this.deadY += this.deadVy * dt;
-      this.deadRot += (90 - this.deadRot) * Math.min(1, dt * 6);
+      // Off the screen it turns to +90°; one that stays on the ground falls upright.
+      this.deadRot += ((this.grounded ? 0 : 90) - this.deadRot) * Math.min(1, dt * 6);
+      // On the ground: sits there dazed (feet on the ground line).
+      const floor = GROUND_Y - FEET_DY;
+      if (this.grounded && this.deadY >= floor && this.deadVy > 0) {
+        this.deadY = floor;
+        this.deadRot = 0;
+        this.landed = true;
+      }
     }
   }
 
@@ -443,6 +470,12 @@ export class PlayerView {
         sx = 0.8 + 0.2 * e;
         sy = 1.25 - 0.25 * e;
       }
+    } else if (this.landed) {
+      // Out of the race: sitting dazed on the ground (crash pose 6, stars circling).
+      const z = a.dazed;
+      anim = { frames: [z.frame], seq: [0], fps: 1, kx: z.kx, ky: z.ky, feet: z.feet };
+      f = z.frame;
+      cy = this.deadY;
     } else {
       const hit = a.hit;
       if (hit) anim = hit;

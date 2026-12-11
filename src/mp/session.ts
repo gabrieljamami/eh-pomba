@@ -26,7 +26,7 @@ export type SessionEvent =
   | { type: 'results'; results: Results }
   | { type: 'closed'; reason: CloseReason }
   | { type: 'mic' }
-  | { type: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean; team?: Team };
+  | { type: 'life'; id: string; name: string; pool: number; used: number; respawn: boolean; team?: Team; lag?: number };
 
 export class MpSession {
   myId = '';
@@ -91,7 +91,7 @@ export class MpSession {
           void this.voice?.signal(m.from, m.data);
           break;
         case 'life':
-          this.onEvent({ type: 'life', id: m.id, name: m.name, pool: m.pool, used: m.used, respawn: m.respawn, team: m.team });
+          this.onEvent({ type: 'life', id: m.id, name: m.name, pool: m.pool, used: m.used, respawn: m.respawn, team: m.team, lag: m.lag });
           break;
         case 'error':
         case 'pong':
