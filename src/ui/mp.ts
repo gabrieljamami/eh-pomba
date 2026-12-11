@@ -578,13 +578,18 @@ export class MpUi {
   // Countdown (5 → 1, then JÁ!)
   // -------------------------------------------------------------------------
 
-  showCountdown(text: string | null): void {
+  showCountdown(text: string | null, label?: string): void {
     const c = this.countdown;
     c.hidden = text === null;
     if (text === null) return;
-    if (c.dataset.text === text) return;
-    c.dataset.text = text;
-    c.replaceChildren(this.ui.at(this.ui.text(text, 4, { maxChars: 10 }), 'center', 120));
+    const key = label ? `${label}|${text}` : text;
+    if (c.dataset.text === key) return;
+    c.dataset.text = key;
+    const big = this.ui.at(this.ui.text(text, 4, { maxChars: 10 }), 'center', 120);
+    // A label line over the number (the staggered start's "SUA VEZ EM"), clear of the players'
+    // heads and names (from ~115 lp down) so it hides neither them nor your arrow.
+    if (label) c.replaceChildren(this.ui.at(this.ui.text(label, 2, { maxChars: 14 }), 'center', 82), big);
+    else c.replaceChildren(big);
   }
 
   // -------------------------------------------------------------------------

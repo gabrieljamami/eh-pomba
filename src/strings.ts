@@ -59,6 +59,8 @@ export const pt = {
   chatHint: 'ESCREVA AQUI',
   you: 'VOCÊ',
   go: 'JÁ!',
+  /** Staggered multiplayer start: over the seconds left until your own start. */
+  yourTurnIn: 'SUA VEZ EM',
   raceRunning: 'PARTIDA EM ANDAMENTO',
   results: 'RESULTADO',
   backToRoom: 'VOLTAR À SALA',

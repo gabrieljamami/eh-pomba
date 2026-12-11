@@ -39,13 +39,6 @@ export type State =
 
 /** Multiplayer: send the own state every this many ticks (~15 Hz). */
 const STATE_EVERY_TICKS = 4;
-/** Other players are drawn as black shadows at this opacity. */
-const SHADOW_ALPHA = 0.55;
-/**
- * A character inside a picture (Ze Rafael's elevator) would be a black box as a shadow, so it is
- * drawn in its own colours, this faint.
- */
-const FRAMED_SHADOW_ALPHA = 0.35;
 /** How long "JÁ!" shows after the countdown. */
 const GO_MS = 700;
 /** Results: the first chart row shows after this, then one row a second from the last place up. */
@@ -135,7 +128,8 @@ export class Game {
   private names: NamesBar;
   private session: MpSession | null = null;
   private race: MpRace | null = null;
-  private remoteViews = new Map<string, { view: PlayerView; hops: number }>();
+  /** Other racers' views; `flying`: set off (staggered start), so flying rather than hovering. */
+  private remoteViews = new Map<string, { view: PlayerView; hops: number; flying: boolean }>();
   private menuError: string | null = null;
   private menuBusy = false;
   private menuCode = '';
@@ -143,6 +137,8 @@ export class Game {
   private menuTeams = false;
   private lastSentTick = -1;
   private countdownShown = 0;
+  /** Staggered start: the own player has set off (its "JÁ!" was shown). */
+  private ownGo = false;
   private goMs = Infinity;
   private deadMs = 0;
   private pendingResults: Results | null = null;
@@ -772,7 +768,7 @@ export class Game {
         if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
         break;
       case 'start':
-        this.toMpCountdown(e.seed, e.startAtLocal, e.racers, e.mode, e.pool, e.teams, e.pools);
+        this.toMpCountdown(e.seed, e.startAtLocal, e.racers, e.mode, e.pool, e.teams, e.pools, e.starts);
         break;
       case 'life':
         this.onLife(e.id, e.name, e.pool, e.used, e.respawn, e.team);
@@ -886,9 +882,10 @@ export class Game {
 
   private toMpCountdown(
     seed: number, startAtLocal: number, racers: PlayerInfo[], mode: Mode, pool: number, teams: boolean, pools: TeamCounts | null,
+    starts: Record<string, number> = {},
   ): void {
     const s = this.session!;
-    this.race = new MpRace(seed, startAtLocal, racers, s.myId, mode, pool, teams, pools);
+    this.race = new MpRace(seed, startAtLocal, racers, s.myId, mode, pool, teams, pools, starts);
     this.world = this.race.world;
     this.remoteViews.clear();
     for (const r of racers) {
@@ -896,7 +893,7 @@ export class Game {
       const view = new PlayerView();
       view.setCharacter(this.arts.get(r.characterId) ?? this.art);
       view.setMode('idle');
-      this.remoteViews.set(r.id, { view, hops: 0 });
+      this.remoteViews.set(r.id, { view, hops: 0, flying: false });
     }
     if (s.room) this.race.setRoom(s.room.players);
     this.knownIds = new Set(s.room?.players.map((p) => p.id) ?? []);
@@ -909,6 +906,7 @@ export class Game {
     this.input.clear();
     this.lastSentTick = -1;
     this.countdownShown = 0;
+    this.ownGo = this.race.spectator;
     this.hudScore = 0;
     this.goMs = Infinity;
     this.deadMs = 0;
@@ -918,25 +916,63 @@ export class Game {
     this.sound.duck(1, 1);
   }
 
-  /** Countdown 5 → 1 on the shared clock, then the race starts for everyone at once. */
+  /**
+   * The race clock starts for everyone at once; racers set off one after another (staggered
+   * start), so a racer counts down to its own start ("SUA VEZ EM n", see ownCountdown), which
+   * runs on into mpRacing. A spectator counts 3 → 1 to the race start.
+   */
   private frameCountdown(now: number): void {
     const race = this.race!;
     const remaining = race.startAtLocal - now;
+    if (!race.spectator) this.ownCountdown(now);
     if (remaining > 0) {
-      const n = Math.min(COUNTDOWN_MS / 1000, Math.ceil(remaining / 1000));
-      if (n !== this.countdownShown) {
-        this.countdownShown = n;
-        this.mpUi.showCountdown(String(n));
-        this.sound.play('ui_tap');
+      if (race.spectator) {
+        const n = Math.min(COUNTDOWN_MS / 1000, Math.ceil(remaining / 1000));
+        if (n !== this.countdownShown) {
+          this.countdownShown = n;
+          this.mpUi.showCountdown(String(n));
+          this.sound.play('ui_tap');
+        }
       }
       return;
     }
     this.set('mpRacing');
-    this.player.setMode('fly');
-    for (const r of this.remoteViews.values()) r.view.setMode('fly');
+    if (!race.spectator) return;
     this.input.clear();
     // Joined mid-race: no "JÁ!".
-    if (race.spectator && remaining < -GO_MS) return;
+    if (remaining < -GO_MS) return;
+    this.goMs = 0;
+    this.mpUi.showCountdown(pt.go);
+    this.sound.play('hop');
+  }
+
+  /**
+   * Staggered start, racers: "SUA VEZ EM n" until the own start, then "JÁ!" and the player flies.
+   * Presses made while waiting are dropped, so the first hop is one made after the start.
+   */
+  private ownCountdown(now: number): void {
+    const race = this.race!;
+    if (this.ownGo) return;
+    const remaining = race.ownStartLocal - now;
+    this.input.consumeUpTo(Math.min(now, race.ownStartLocal));
+    if (remaining > 0) {
+      // Seconds left, from at most the countdown plus the own wait (the start margin isn't counted).
+      const most = Math.ceil((COUNTDOWN_MS + race.myStartTick * TICK_MS) / 1000);
+      const n = Math.min(most, Math.ceil(remaining / 1000));
+      if (n !== this.countdownShown) {
+        this.countdownShown = n;
+        this.mpUi.showCountdown(String(n), pt.yourTurnIn);
+        this.sound.play('ui_tap');
+      }
+      return;
+    }
+    this.ownGo = true;
+    this.player.setMode('fly');
+    // Came back long after the own start (e.g. a reload): no "JÁ!".
+    if (remaining < -GO_MS) {
+      this.mpUi.showCountdown(null);
+      return;
+    }
     this.goMs = 0;
     this.mpUi.showCountdown(pt.go);
     this.sound.play('hop');
@@ -947,6 +983,7 @@ export class Game {
     const s = this.session;
     const w = race.world;
     const wasAlive = w.alive;
+    this.ownCountdown(now);
     race.advance(
       now,
       (t, world) => (this.autopilot ? this.autopilot(world) : this.input.consumeUpTo(t)),
@@ -1182,8 +1219,9 @@ export class Game {
   }
 
   /**
-   * Draws the other racers, interpolated a little in the past: as black shadows behind you
-   * while you fly, and only the one you watch, in colour with its name, once you're out.
+   * Draws the other racers, interpolated a little in the past: in colour with their names,
+   * behind you, where they are on the course (staggered start) while you fly; once you're out,
+   * only the one you watch.
    */
   private drawRemotes(d: Draw2D, cp: { draw: Draw2D; scale: number }, now: number, countdown: boolean): void {
     const race = this.race;
@@ -1197,8 +1235,14 @@ export class Game {
     for (const r of race.remotes.values()) {
       const rv = this.remoteViews.get(r.id);
       if (!rv) continue;
-      const pos = countdown ? null : race.remoteAt(r, t);
+      // Staggered start: hovering where it starts until it sets off on the drawn clock.
+      const waiting = countdown || t < r.startTick;
+      const pos = waiting ? null : race.remoteAt(r, t);
       const y = pos ? pos.y : PLAYER_START_Y + bob;
+      if (!waiting && !rv.flying) {
+        rv.flying = true;
+        rv.view.setMode('fly');
+      }
       if (r.hops !== rv.hops) {
         rv.hops = r.hops;
         rv.view.hop();
@@ -1217,10 +1261,13 @@ export class Game {
         rv.view.setMode('fly');
       }
       if (!watching) {
+        // Both still on the start line: it would sit right on you, so it shows once one of you sets off.
+        if (waiting && !this.ownGo) continue;
         const x = Math.round(PLAYER_X + race.remoteOffset(r, now, myTick));
         if (x < -40 || x > this.stage.layout.viewW + 40) continue;
-        const look = rv.view.framed ? { alpha: FRAMED_SHADOW_ALPHA } : { alpha: SHADOW_ALPHA, tint: 0x000000 };
-        rv.view.draw(cp, x, y, pos?.vy ?? 0, { layer: L.player - 0.5, ...look });
+        // In their own colours, under the own player, with their name over the head.
+        rv.view.draw(cp, x, y, pos?.vy ?? 0, { layer: L.player - 0.5 });
+        if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12, r.team, x);
       } else if (r.id === race.watchId) {
         rv.view.draw(cp, PLAYER_X, y, pos?.vy ?? 0);
         if (!r.deathShown) this.drawLabel(d, r.name, Math.round(rv.view.headTop(y)) - 12, r.team);
@@ -1228,14 +1275,14 @@ export class Game {
     }
   }
 
-  /** A name centred over the player column, white (team rooms: the team's colour) with a black outline. */
-  private drawLabel(d: Draw2D, text: string, y: number, team?: Team): void {
-    const x = Math.round(PLAYER_X - this.font.width(text) / 2);
+  /** A name centred over column `cx` (the player's by default), white (team rooms: the team's colour) with a black outline. */
+  private drawLabel(d: Draw2D, text: string, y: number, team?: Team, cx = PLAYER_X): void {
+    const x = Math.round(cx - this.font.width(text) / 2);
     for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.font.drawGL(d, L.hud, text, x + ox, y + oy, 1, 'black');
     this.font.drawGL(d, L.hud + 0.5, text, x, y, 1, 'white', team ? rgb(TEAM_COLOR[team]) : undefined);
   }
 
-  /** A small white arrow above your own head, so you can find yourself among the shadows. */
+  /** A small white arrow above your own head, so you can find yourself among the others. */
   private drawMarker(d: Draw2D, y: number): void {
     const top = Math.round(this.player.headTop(y)) - 9;
     d.rect(L.fx, PLAYER_X - 4, top - 1, 9, 6, 0x2a1d1a);
@@ -1470,7 +1517,9 @@ export class Game {
       }
     } else if (this.state === 'mpRacing') {
       this.drawRemotes(d, cp, now, false);
-      const y = w.alive ? w.prevY + (w.y - w.prevY) * alpha : w.y;
+      // Staggered start: hovering until the own start.
+      const hover = !this.ownGo && !this.reducedMotion ? Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP) : 0;
+      const y = (w.alive ? w.prevY + (w.y - w.prevY) * alpha : w.y) + hover;
       // Vaquinha: blinks while invulnerable after a respawn.
       // (Reduced motion: steadily faded instead.)
       const invuln = w.alive && w.tick < w.invulnUntil;

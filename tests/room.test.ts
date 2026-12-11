@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RoomCore, rank, rankVaquinha, teamTotals, type Conn } from '../server/src/roomCore';
 import {
-  COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, teamWinner, type Mode, type ServerMsg,
+  COUNTDOWN_MS, MAX_PLAYERS, parseClientMsg, RTC_BURST, RTC_MAX, SILENCE_MS, START_MARGIN_MS, START_STAGGER_TICKS, teamWinner, type Mode, type ServerMsg,
   type Team,
 } from '../src/net/protocol';
 import { cleanChat, cleanCode, cleanName, filterTyping } from '../src/net/text';
@@ -190,6 +190,53 @@ describe('room race', () => {
     const res = conns[0].last('results')!.ranking;
     expect(res[0].id).toBe(ids[0]);
     expect(res.map((r) => r.id)).toContain(ids[2]); // left mid-race, still ranked
+  });
+
+  it('staggers the start: one slot per racer, START_STAGGER_TICKS apart, the same for everyone and late joiners', () => {
+    const { room, conns, ids } = race(4);
+    const starts = conns[0].last('start')!.starts!;
+    expect(Object.keys(starts).sort()).toEqual([...ids].sort());
+    expect(Object.values(starts).sort((a, b) => a - b)).toEqual([0, 1, 2, 3].map((k) => k * START_STAGGER_TICKS));
+    expect(START_STAGGER_TICKS).toBe(45); // 0.75 s
+    for (const c of conns) expect(c.last('start')!.starts).toEqual(starts);
+    const late = new FakeConn();
+    room.join(late, { t: 'hello', clientId: 'late', name: 'tarde', characterId: 'bia' });
+    expect(late.last('welcome')!.race!.starts).toEqual(starts);
+  });
+
+  it('draws the start order at random', () => {
+    const order = (random: () => number) => {
+      const room = new RoomCore('ABCDE', () => 0, random);
+      const ids = [0, 1, 2].map((k) => room.join(new FakeConn(), { t: 'hello', clientId: `c${k}`, name: `j ${k}`, characterId: 'bia' })!);
+      readyAll(room, ids);
+      room.message(ids[0], { t: 'start' });
+      const conn = new FakeConn();
+      room.join(conn, { t: 'hello', clientId: 'w', name: 'w', characterId: 'bia' });
+      const starts = conn.last('welcome')!.race!.starts!;
+      return ids.map((id) => starts[id] / START_STAGGER_TICKS);
+    };
+    expect(order(() => 0.999)).toEqual([0, 1, 2]); // every swap with itself: join order
+    expect(order(() => 0)).toEqual([2, 0, 1]); // Fisher-Yates with j = 0 each time
+  });
+
+  it('relays the lag (the staggered start) in Normal too', () => {
+    const { room, conns, ids, advance } = race(2);
+    advance(START_MARGIN_MS + COUNTDOWN_MS + 100);
+    room.message(ids[1], { t: 'state', tick: 0, y: 150, vy: 0, alive: true, score: 0, lag: 45 });
+    room.flush();
+    expect(conns[0].last('states')!.list[0]).toMatchObject({ id: ids[1], tick: 0, lag: 45 });
+  });
+
+  it('counts a silent racer\'s death on its own course, from its staggered start', () => {
+    const { room, conns, ids, advance } = race(2);
+    const starts = conns[0].last('start')!.starts!;
+    const late = ids.find((id) => starts[id] === START_STAGGER_TICKS)!;
+    const other = ids.find((id) => id !== late)!;
+    advance(START_MARGIN_MS + COUNTDOWN_MS + SILENCE_MS + 100);
+    room.message(other, { t: 'state', tick: 300, y: 100, vy: 0, alive: true, score: 2 });
+    room.flush(); // `late` never sent anything
+    // The clock is at tick 306; its course set off 45 ticks later: 261 (not 300, the silence cap).
+    expect(room.deathTicks()[late]).toBe(306 - START_STAGGER_TICKS);
   });
 
   it('relays states in batches', () => {

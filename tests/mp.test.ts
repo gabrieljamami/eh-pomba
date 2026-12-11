@@ -178,7 +178,7 @@ describe('vaquinha race', () => {
     const dx = race.remoteOffset(beto, at(500), 500);
     expect(dx).toBeCloseTo(race.scrollAt(320) - race.scrollAt(500));
     expect(dx).toBeLessThan(-100);
-    // In Normal everyone is at the same course tick: no offset.
+    // In Normal with the same start: the same course tick, no offset.
     const normal = new MpRace(42, 1000, racers, 'p1');
     expect(normal.remoteOffset(normal.remotes.get('p2')!, at(500), 500)).toBe(0);
   });
@@ -191,6 +191,55 @@ describe('vaquinha race', () => {
     expect(race.names()[1].state).toBe('alive');
     race.onLife('p2', 0, 2, false, at(400));
     expect(race.names()[1].state).toBe('dead');
+  });
+});
+
+describe('staggered start', () => {
+  const racers = [
+    { id: 'p1', name: 'ANA', characterId: 'bia', ready: true, host: true, alive: true, racing: true, mic: false },
+    { id: 'p2', name: 'BETO', characterId: 'biel', ready: true, host: false, alive: true, racing: true, mic: false },
+  ];
+  const at = (tick: number) => 1000 + tick * TICK_MS;
+
+  it('holds the own course at its start until the own start tick, then runs lagged', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'normal', 0, false, null, { p1: 45, p2: 0 });
+    expect(race.lag).toBe(45);
+    expect(race.ownStartLocal).toBeCloseTo(at(45));
+    race.advance(at(40), () => true, () => {});
+    expect(race.world.tick).toBe(0);
+    expect(race.started(at(40))).toBe(false);
+    expect(race.started(at(45))).toBe(true);
+    race.advance(at(45 + 30) + 1, () => false, () => {});
+    expect(race.world.tick).toBe(30);
+    expect(race.currentLag(at(75))).toBe(45);
+    // The own hop times are on the race clock: tick 1 of the course is clock tick 46.
+    const times: number[] = [];
+    const r2 = new MpRace(42, 1000, racers, 'p1', 'normal', 0, false, null, { p1: 45 });
+    r2.advance(at(47) + 1, (t) => (times.push(t), false), () => {});
+    expect(times[0]).toBeCloseTo(at(46));
+  });
+
+  it('draws a player who set off earlier ahead of you in Normal, and one who set off later behind', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'normal', 0, false, null, { p1: 45, p2: 0 });
+    const beto = race.remotes.get('p2')!;
+    expect(race.remoteLag(beto)).toBe(0); // before any snapshot: its start
+    const dx = race.remoteOffset(beto, at(300), 300 - 45);
+    expect(dx).toBeCloseTo(race.scrollAt(300) - race.scrollAt(255));
+    expect(dx).toBeGreaterThan(40);
+    const other = new MpRace(42, 1000, racers, 'p2', 'normal', 0, false, null, { p1: 45, p2: 0 });
+    const ana = other.remotes.get('p1')!;
+    expect(other.remoteOffset(ana, at(300), 300)).toBeLessThan(-40);
+  });
+
+  it('goes back on the course to watch a player who set off later, in Normal', () => {
+    const race = new MpRace(42, 1000, racers, 'p1', 'normal', 0, false, null, { p1: 0, p2: 90 });
+    race.advance(at(200), () => false, () => {}); // never hops: dies early
+    expect(race.alive).toBe(false);
+    race.addStates([{ id: 'p2', tick: 150, lag: 90, y: 150, vy: 0, alive: true, score: 1 }]);
+    race.ensureWatch(at(400));
+    expect(race.watchId).toBe('p2');
+    race.advance(at(400), () => false, () => {});
+    expect(race.world.tick).toBe(400 - REMOTE_DELAY_TICKS - 90);
   });
 });
 

@@ -19,6 +19,8 @@ export type SessionEvent =
     type: 'start'; seed: number; startAtLocal: number; racers: PlayerInfo[]; spectator: boolean; mode: Mode; pool: number;
     /** Team rooms; `pools`: Vaquinha, each team's lives at the start. */
     teams: boolean; pools: TeamCounts | null;
+    /** Staggered start: each racer's start tick (RaceStart.starts). */
+    starts: Record<string, number>;
   }
   | { type: 'states'; list: RemoteState[] }
   | { type: 'results'; results: Results }
@@ -103,7 +105,7 @@ export class MpSession {
     this.onEvent({
       type: 'start', seed: r.seed, startAtLocal: this.client.clock.toLocal(r.startAt), racers: r.racers,
       spectator: !r.racers.some((p) => p.id === this.myId), mode: r.mode ?? 'normal', pool: r.pool ?? 0,
-      teams: r.teams ?? false, pools: r.pools ?? null,
+      teams: r.teams ?? false, pools: r.pools ?? null, starts: r.starts ?? {},
     });
   }
 

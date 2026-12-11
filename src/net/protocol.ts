@@ -8,6 +8,11 @@ export const MAX_PLAYERS = 10;
 export const MIN_PLAYERS_TO_START = 2;
 /** The pre-race countdown (3 → 1). */
 export const COUNTDOWN_MS = 3000;
+/**
+ * Staggered start: racers set off one after another, this many ticks apart (0.75 s), in an order
+ * the server draws at random for each race, so nobody hops on top of anyone else.
+ */
+export const START_STAGGER_TICKS = 45;
 /** Extra time so the start message reaches everyone before the countdown begins. */
 export const START_MARGIN_MS = 500;
 /** A racer that sends nothing for this long counts as dead. */
@@ -122,6 +127,11 @@ export interface RaceStart {
   teams?: boolean;
   /** Team rooms in Vaquinha: lives in each team's pool (one per racer of the team). */
   pools?: TeamCounts | null;
+  /**
+   * Staggered start: each racer's start, in race-clock ticks after `startAt` (0 for the first,
+   * then START_STAGGER_TICKS apart, in a random order). A racer starts that many ticks lagged.
+   */
+  starts?: Record<string, number>;
 }
 
 export interface RankEntry {

@@ -22,7 +22,7 @@
 import { TICK_MS } from '../../src/config';
 import {
   CHAT_BURST, CHAT_KEEP, CHAT_WINDOW_MS, CLOSE_ERROR, COUNTDOWN_MS, isCharacterId, MAX_PLAYERS,
-  MIN_PLAYERS_TO_START, RTC_BURST, RTC_WINDOW_MS, SILENCE_MS, START_MARGIN_MS,
+  MIN_PLAYERS_TO_START, RTC_BURST, RTC_WINDOW_MS, SILENCE_MS, START_MARGIN_MS, START_STAGGER_TICKS,
   TEAMS, type ChatMsg, type ClientMsg, type ErrorCode, type Mode, type Phase, type PlayerInfo,
   type RankEntry, type RemoteState, type RoomInfo, type ServerMsg, type Team, type TeamCounts,
 } from '../../src/net/protocol';
@@ -65,6 +65,8 @@ interface Racer {
   outAt: number;
   /** Team rooms only. */
   team?: Team;
+  /** Staggered start: race-clock ticks after the start this racer sets off (its course runs that far behind). */
+  startTick: number;
 }
 
 export class RoomCore {
@@ -130,7 +132,7 @@ export class RoomCore {
   private welcome(conn: Conn, id: string): void {
     const room = this.info();
     const extra = this.phase === 'racing'
-      ? { race: { seed: this.seed, startAt: this.startAt, racers: room.players.filter((p) => p.racing), mode: this.mode, pool: this.pool, ...this.teamStart() } }
+      ? { race: { seed: this.seed, startAt: this.startAt, racers: room.players.filter((p) => p.racing), mode: this.mode, pool: this.pool, ...this.teamStart(), starts: this.starts() } }
       : {};
     conn.send({ t: 'welcome', you: id, room, chat: this.chat, ...extra });
   }
@@ -268,7 +270,8 @@ export class RoomCore {
         r.lastHeard = now;
         r.lastTick = Math.max(r.lastTick, Math.floor(msg.tick));
         r.score = Math.max(r.score, Math.floor(msg.score));
-        const lag = this.mode === 'vaquinha' ? Math.max(0, Math.floor(msg.lag ?? 0)) : 0;
+        // Every mode: the staggered start lags each course; Vaquinha respawns add to it.
+        const lag = Math.max(0, Math.floor(msg.lag ?? 0));
         r.pending = { id, tick: Math.floor(msg.tick), lag, y: msg.y, vy: msg.vy, alive: msg.alive, score: r.score };
         // Vaquinha: a player waiting to respawn reports alive: false; only 'died' counts a death.
         if (!msg.alive && this.mode === 'normal') this.died(id, msg.tick, msg.score);
@@ -313,11 +316,19 @@ export class RoomCore {
     this.seed = Math.floor(this.random() * 0x100000000) >>> 0;
     this.startAt = now + START_MARGIN_MS + COUNTDOWN_MS;
     this.racers.clear();
+    // Staggered start: a random order, START_STAGGER_TICKS apart (Fisher-Yates on the injected random).
+    const order = [...racers];
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(this.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    const slot = new Map(order.map((p, k) => [p.id, k * START_STAGGER_TICKS]));
     for (const p of racers) {
       this.racers.set(p.id, {
         id: p.id, name: p.name, characterId: p.characterId, alive: true, deathTick: Infinity, score: 0,
         lastHeard: this.startAt, lastTick: 0, pending: null, deaths: 0, lives: 0, outAt: 0,
         ...(this.teams ? { team: p.team } : {}),
+        startTick: slot.get(p.id) ?? 0,
       });
     }
     const vaquinha = this.mode === 'vaquinha';
@@ -328,9 +339,16 @@ export class RoomCore {
     const info = this.info();
     this.broadcast({
       t: 'start', seed: this.seed, startAt: this.startAt, racers: info.players.filter((p) => p.racing), mode: this.mode, pool: this.pool,
-      ...this.teamStart(),
+      ...this.teamStart(), starts: this.starts(),
     });
     this.broadcastRoom();
+  }
+
+  /** Staggered start: each racer's start tick. */
+  private starts(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const r of this.racers.values()) out[r.id] = r.startTick;
+    return out;
   }
 
   /** The tick the race clock is at now (0 before the start). */
@@ -374,7 +392,9 @@ export class RoomCore {
     if (!r || !r.alive) return;
     r.alive = false;
     r.outAt = this.now();
-    r.deathTick = tick ?? Math.max(r.lastTick, Math.min(this.clockTick(), r.lastTick + Math.ceil(SILENCE_MS / TICK_MS)));
+    // Death ticks are course ticks: the clock minus the racer's staggered start.
+    const course = Math.max(0, this.clockTick() - r.startTick);
+    r.deathTick = tick ?? Math.max(r.lastTick, Math.min(course, r.lastTick + Math.ceil(SILENCE_MS / TICK_MS)));
     if (score !== undefined) r.score = Math.max(r.score, score);
   }
 

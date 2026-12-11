@@ -1,6 +1,6 @@
 /**
- * One multiplayer race on this client (GDD §11.8). Everyone runs the same seeded course from
- * the same start time, so the course is simulated locally: the own player with step() and,
+ * One multiplayer race on this client (GDD §11.8). Everyone runs the same seeded course, so the
+ * course is simulated locally: the own player with step() and,
  * after death, the course alone with spectateStep(). The sim is driven by the shared clock,
  * not by frames: a hidden tab catches up without presses and dies like everyone would.
  * Other players arrive as { tick, y, vy, alive, score } snapshots and are drawn a little in the
@@ -8,11 +8,16 @@
  * joined mid-race or sat the round out) you watch one living player: the course then runs
  * REMOTE_DELAY_TICKS behind the clock so it lines up with that player.
  *
+ * Staggered start: racers set off one after another, START_STAGGER_TICKS apart in a random order
+ * the server draws (`starts`). A racer's course simply runs that many ticks behind the race
+ * clock from the start: its `lag` starts at its start tick. Everyone reports their lag, so others
+ * are drawn where they really are on the course (ahead of you if they set off earlier).
+ *
  * Vaquinha (shared lives): after a death the own course waits (the world is frozen) until the
  * server grants a life and RESPAWN_TICKS have passed; the player then comes back where it died
- * and the course runs `lag` ticks behind the race clock from then on. Every player reports its
- * lag, so others are drawn where they really are on the course: the course is the same
- * function of its tick for everyone, and `scrollAt` gives its scroll at any tick.
+ * and the course runs `lag` ticks behind the race clock from then on (the start lag included).
+ * The course is the same function of its tick for everyone, and `scrollAt` gives its scroll at
+ * any tick.
  *
  * Team rooms: every racer has a team; in Vaquinha each team has its own pool, and `pool` is
  * the pool of the own team (a spectator: of the watched player's team).
@@ -56,6 +61,8 @@ export interface Remote {
   out: boolean;
   /** Team rooms. */
   team?: Team;
+  /** Staggered start: the race-clock tick it sets off. */
+  startTick: number;
 }
 
 export class MpRace {
@@ -76,8 +83,10 @@ export class MpRace {
   private sharedPool: number;
   readonly pools: TeamCounts;
   readonly livesUsed = new Map<string, number>();
-  /** Vaquinha: ticks the own course is behind the race clock (grows by each respawn wait). */
+  /** Ticks the own course is behind the race clock: the staggered start, plus (Vaquinha) each respawn wait. */
   lag = 0;
+  /** Staggered start: the race-clock tick the own player sets off. */
+  readonly myStartTick: number;
   /** Vaquinha: own deaths so far (sent with each death so the server counts it once). */
   deaths = 0;
   /** Vaquinha: local time the own player comes back (a life was granted), else null. */
@@ -99,7 +108,11 @@ export class MpRace {
     /** A team room. */
     readonly teams = false,
     pools: TeamCounts | null = null,
+    /** Staggered start: each racer's start tick (missing: 0). */
+    starts: Record<string, number> = {},
   ) {
+    this.myStartTick = racers.some((r) => r.id === myId) ? starts[myId] ?? 0 : 0;
+    this.lag = this.myStartTick;
     this.sharedPool = pool;
     this.pools = { red: 0, blue: 0, ...pools };
     this.timeline = createWorld({ seed, assist: false, easyStart: false });
@@ -112,9 +125,19 @@ export class MpRace {
       if (r.id === myId) continue;
       this.remotes.set(r.id, {
         id: r.id, name: r.name, characterId: r.characterId, alive: true, snaps: [], deathShown: false, hops: 0, diedAt: null, out: false,
-        team: teams ? r.team : undefined,
+        team: teams ? r.team : undefined, startTick: starts[r.id] ?? 0,
       });
     }
+  }
+
+  /** Staggered start: the own player has set off (always, for a spectator). */
+  started(now: number): boolean {
+    return this.clock(now) >= this.myStartTick;
+  }
+
+  /** Staggered start: the local time the own player sets off. */
+  get ownStartLocal(): number {
+    return this.startAtLocal + this.myStartTick * TICK_MS;
   }
 
   /** Team rooms: the team a racer is on. */
@@ -171,7 +194,7 @@ export class MpRace {
 
   /** A remote player's lag as of its newest snapshot. */
   remoteLag(r: Remote): number {
-    return r.snaps[r.snaps.length - 1]?.lag ?? 0;
+    return r.snaps[r.snaps.length - 1]?.lag ?? r.startTick;
   }
 
   /** The course scroll at a (fractional) tick, the same for every player. */
@@ -206,11 +229,11 @@ export class MpRace {
       this.lag = Math.max(0, Math.floor(this.clock(now)) - w.tick);
       onRespawn();
     }
-    // Watching in Vaquinha: a player further behind on the course means going back. The
-    // course is a pure function of the tick, so rebuild it and fast-forward. (A small step
-    // back, like the watch delay right after a death, just waits instead, as in Normal.)
+    // Watching a player further behind on the course (it set off later, or respawned) means
+    // going back. The course is a pure function of the tick, so rebuild it and fast-forward.
+    // (A small step back, like the watch delay right after a death, just waits instead.)
     const target = Math.floor(this.worldClock(now));
-    if (this.vaquinha && !w.alive && !this.respawning && target < w.tick - REMOTE_DELAY_TICKS - 2) {
+    if (!w.alive && !this.respawning && target < w.tick - REMOTE_DELAY_TICKS - 2) {
       Object.assign(w, createWorld(w.cfg), { alive: false });
       for (let n = 0; w.tick < target && n < 100_000; n++) spectateStep(w);
     }
@@ -384,11 +407,10 @@ export class MpRace {
   }
 
   /**
-   * Vaquinha: how far right of you (lp) a remote player is on the course right now (0 when
-   * both are at the same course tick, e.g. always in Normal). `myTick` is the drawn own tick.
+   * How far right of you (lp) a remote player is on the course right now: ahead if it set off
+   * earlier (or, Vaquinha, respawned less). `myTick` is the drawn own tick.
    */
   remoteOffset(r: Remote, now: number, myTick: number): number {
-    if (!this.vaquinha) return 0;
     const theirs = this.clock(now) - this.remoteLag(r);
     return this.scrollAt(theirs) - this.scrollAt(myTick);
   }

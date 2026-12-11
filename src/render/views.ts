@@ -345,11 +345,6 @@ export class PlayerView {
     this.art = art;
   }
 
-  /** The character is drawn inside a picture (its frames hang below the feet line). */
-  get framed(): boolean {
-    return this.art.idle.feet > 0;
-  }
-
   setMode(m: PlayerMode): void {
     this.mode = m;
     this.t = 0;
