@@ -514,6 +514,15 @@ canvas#game {
   flex-direction: column;
   align-items: flex-start;
 }
+/* Solo character pick: VIDAS ◀ ♥ n ▶. */
+.lives-row {
+  gap: 6px;
+}
+.lives-row .btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 /* Vaquinha: the shared pool during a race, the results' lives column and award lines. */
 .pool {
   display: flex;

@@ -19,9 +19,13 @@ export interface Settings {
   muted: boolean;
   /** Game volume in steps of 10 %, 0..VOLUME_STEPS. */
   volume: number;
+  /** Solo runs: extra lives, 0..MAX_SOLO_LIVES (0 = one crash ends the run). */
+  lives: number;
 }
 
 export const VOLUME_STEPS = 10;
+/** Solo runs: the most extra lives the character pick offers. */
+export const MAX_SOLO_LIVES = 5;
 
 export interface SaveData {
   version: number;
@@ -43,7 +47,7 @@ export function defaultSave(): SaveData {
     assistBest: 0,
     selectedCharacter: 'bia',
     playerName: '',
-    settings: { music: true, sfx: true, haptics: true, reducedMotion: null, assist: false, hazardOutline: false, muted: false, volume: VOLUME_STEPS },
+    settings: { music: true, sfx: true, haptics: true, reducedMotion: null, assist: false, hazardOutline: false, muted: false, volume: VOLUME_STEPS, lives: 0 },
     stats: { runs: 0, hops: 0, zeroRunsInARow: 0 },
   };
 }
@@ -79,6 +83,7 @@ export function migrate(raw: unknown): SaveData {
       hazardOutline: bool(s.hazardOutline, false),
       muted: bool(s.muted, false),
       volume: Math.min(VOLUME_STEPS, num(s.volume, VOLUME_STEPS)),
+      lives: Math.min(MAX_SOLO_LIVES, num(s.lives, 0)),
     },
     stats: { runs: num(st.runs, 0), hops: num(st.hops, 0), zeroRunsInARow: num(st.zeroRunsInARow, 0) },
   };

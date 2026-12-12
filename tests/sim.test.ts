@@ -105,6 +105,31 @@ describe('world', () => {
   });
 });
 
+describe('solo extra lives replay', () => {
+  it('replays a run with respawns (InputLog.respawns)', () => {
+    const cfg = { seed: 9, assist: false, easyStart: false };
+    // Live: no input, so it hits the ground; two lives bring it back each time.
+    const live = createWorld(cfg);
+    const respawns: number[] = [];
+    while (live.tick < 2000) {
+      if (!live.alive) {
+        if (respawns.length === 2) break;
+        respawns.push(live.tick);
+        respawn(live, INVULN_TICKS);
+      }
+      step(live, false);
+    }
+    expect(respawns.length).toBe(2);
+    expect(live.alive).toBe(false);
+    const s = replay({ ...cfg, configVersion: CONFIG_VERSION, presses: [], respawns });
+    expect(s.alive).toBe(false);
+    expect(s.tick).toBe(live.tick);
+    expect(s.score).toBe(live.score);
+    // Without the respawns the replay stops at the first death.
+    expect(replay({ ...cfg, configVersion: CONFIG_VERSION, presses: [] }).tick).toBe(respawns[0]);
+  });
+});
+
 describe('vaquinha respawn', () => {
   /** Flies into the first pillar (no input after a few hops) and returns the dead world. */
   function crashed(seed: number) {

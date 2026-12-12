@@ -7,7 +7,7 @@
 import type { Assets, Frame } from '../assets/loader';
 import type { BitmapFont } from '../render/font';
 import type { Layout } from '../render/stage';
-import { VOLUME_STEPS } from '../save';
+import { MAX_SOLO_LIVES, VOLUME_STEPS } from '../save';
 import { pt } from '../strings';
 import { iconCanvas, type IconName } from './icons';
 
@@ -22,6 +22,8 @@ export interface CharSelectData {
   name: string;
   charBest: number;
   assist: boolean;
+  /** Extra lives for the solo run, 0..MAX_SOLO_LIVES. */
+  lives: number;
 }
 
 export interface GameOverData {
@@ -31,6 +33,8 @@ export interface GameOverData {
   newOverall: boolean;
   newChar: boolean;
   assist: boolean;
+  /** The run had extra lives, so it set no record. */
+  lives: boolean;
   /** The character's Game Over pose and its size in lp. */
   dazed: { frame: Frame; wLp: number; hLp: number };
 }
@@ -58,6 +62,8 @@ export interface UiHandlers {
   play(): void;
   prev(): void;
   next(): void;
+  /** Character pick: one extra life fewer (-1) or more (+1). */
+  lives(dir: number): void;
   openSettings(): void;
   closeSettings(): void;
   toggleMute(): void;
@@ -348,6 +354,20 @@ export class Ui {
     const play = this.textButton(pt.play, this.h.play, t, { scale: 2, variant: 'go' });
     this.at(play, 'center', 266);
 
+    // Extra lives for the run: VIDAS ◀ ♥ n ▶ (0 = one crash ends it).
+    const lives = el('div', 'row lives-row', t);
+    lives.appendChild(this.text(pt.lives, 1));
+    const less = this.packButton('previous', 1, pt.a11y.livesDown, () => this.h.lives(-1), lives);
+    less.disabled = d.lives <= 0;
+    const count = el('div', 'row', lives);
+    count.setAttribute('role', 'status');
+    count.setAttribute('aria-label', pt.a11y.lives(d.lives));
+    count.appendChild(sized(iconCanvas('heart'), 2));
+    count.appendChild(this.text(String(d.lives), 2));
+    const more = this.packButton('next', 1, pt.a11y.livesUp, () => this.h.lives(1), lives);
+    more.disabled = d.lives >= MAX_SOLO_LIVES;
+    this.at(lives, 'center', 304);
+
     const back = this.packButton('back', 2, pt.a11y.home, this.h.home, t);
     Object.assign(back.style, { position: 'absolute', left: '6px', bottom: 'calc(6px + var(--safe-bottom))' });
   }
@@ -468,6 +488,7 @@ export class Ui {
     if (d.newOverall || d.newChar) {
       panel.appendChild(this.text(d.newOverall ? pt.newOverallBest : pt.newCharBest, 2, { gold: true, maxChars: 12 }));
     }
+    if (d.lives) panel.appendChild(this.text(pt.livesNoRecord, 1, { maxChars: 26 }));
 
     const btns = el('div', 'row buttons', panel);
     this.packButton('back', 3, pt.a11y.home, this.h.home, btns);

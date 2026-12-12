@@ -8,7 +8,7 @@ import type { Assets, CharacterDef, Frame } from './assets/loader';
 import type { Sound } from './audio/sound';
 import {
   APPEAR_MS, CONFIG_VERSION, CRASH_MS, DEATH_FREEZE_MS, GAMEOVER_LOCK_MS, GROUND_Y, HITBOX_H, HITBOX_W, HOVER_AMP,
-  HOVER_PERIOD, isMilestone, PLAYER_START_Y, PLAYER_X, SHAKE_AMP, SHAKE_MS, TICK_MS, ZERO_RUNS_FOR_HELP,
+  HOVER_PERIOD, INVULN_TICKS, isMilestone, PLAYER_START_Y, PLAYER_X, RESPAWN_TICKS, SHAKE_AMP, SHAKE_MS, TICK_MS, ZERO_RUNS_FOR_HELP,
 } from './config';
 import type { Input } from './input';
 import { BitmapFont } from './render/font';
@@ -19,11 +19,11 @@ import {
   BODY_DY, DOVE_FLAP_MS, FEET_DY, texelPx, type CharacterArt, type ViewCtx,
 } from './render/views';
 import { KissView, KISS_PARTNER, KISS_RUNNER, KISS_SCORE, KISS_VOICE } from './render/kiss';
-import { VOLUME_STEPS, type SaveStore } from './save';
+import { MAX_SOLO_LIVES, VOLUME_STEPS, type SaveStore } from './save';
 import type { InputLog } from './sim/replay';
 import { createAutopilot } from './sim/bot';
 import { randomSeed } from './sim/rng';
-import { collides, createWorld, step, type WorldState } from './sim/world';
+import { collides, createWorld, respawn, step, type WorldState } from './sim/world';
 import { TITLE_DOVE_SCALE, TITLE_DOVE_Y, Ui, type SettingKey } from './ui/ui';
 import { MpRace, REMOTE_DELAY_TICKS } from './mp/race';
 import { MpSession, type SessionEvent } from './mp/session';
@@ -122,6 +122,11 @@ export class Game {
   private autopilot: ((s: WorldState) => boolean) | null = null;
   private fps = 60;
   private result: RunResult = { score: 0, newOverall: false, newChar: false };
+  /** Solo run: the extra lives it started with (the setting at READY) and those left. */
+  private runLives = 0;
+  private livesLeft = 0;
+  /** Solo run: a life was lost, so CRASHING ends in a respawn rather than GAME OVER. */
+  private soloRespawn = false;
 
   // multiplayer
   private mpUi: MpUi;
@@ -208,6 +213,7 @@ export class Game {
       play: () => this.toReady(),
       prev: () => this.selectCharacter(-1),
       next: () => this.selectCharacter(1),
+      lives: (dir) => this.stepLives(dir),
       openSettings: () => this.openSettings(),
       closeSettings: () => this.closeSettings(),
       toggleMute: () => this.toggleMute(),
@@ -427,7 +433,16 @@ export class Game {
       name: this.character.name,
       charBest: this.save.charBest(this.character.id),
       assist: this.assist,
+      lives: this.save.data.settings.lives,
     });
+  }
+
+  /** Character pick: one extra life fewer or more for the solo runs (0..MAX_SOLO_LIVES). */
+  private stepLives(dir: number): void {
+    const s = this.save.data.settings;
+    s.lives = Math.max(0, Math.min(MAX_SOLO_LIVES, s.lives + dir));
+    this.save.write();
+    if (this.state === 'charSelect') this.showCharSelectUi();
   }
 
   private selectCharacter(dir: number): void {
@@ -522,6 +537,8 @@ export class Game {
     const st = this.save.data.stats;
     const easyStart = st.zeroRunsInARow >= ZERO_RUNS_FOR_HELP;
     this.world = createWorld({ seed: randomSeed(), assist: this.assist, easyStart });
+    this.runLives = this.livesLeft = this.save.data.settings.lives;
+    this.soloRespawn = false;
     this.player.hidden = true;
     this.player.setCharacter(this.art);
     this.player.setMode('idle');
@@ -538,7 +555,7 @@ export class Game {
 
   private startRun(now: number): void {
     this.set('playing');
-    this.log = { seed: this.world.cfg.seed, assist: this.world.cfg.assist, easyStart: this.world.cfg.easyStart, configVersion: CONFIG_VERSION, presses: [] };
+    this.log = { seed: this.world.cfg.seed, assist: this.world.cfg.assist, easyStart: this.world.cfg.easyStart, configVersion: CONFIG_VERSION, presses: [], respawns: [] };
     this.player.setMode('fly');
     this.tapFadeMs = 0;
     this.acc = 0;
@@ -569,6 +586,32 @@ export class Game {
     this.saveRun();
   }
 
+  /**
+   * Solo extra lives: a crash with a life left. The crash plays as usual, then 3, 2, 1 and the
+   * player comes back where it died, blinking (invulnerable), as in Vaquinha (GDD §9).
+   */
+  private loseLife(): void {
+    this.livesLeft--;
+    this.soloRespawn = true;
+    this.set('crashing');
+    this.crashFx();
+    this.mpUi.bumpPool();
+  }
+
+  /** Solo extra lives: back on the course at the death tick, and the run goes on. */
+  private soloRespawnNow(now: number): void {
+    const w = this.world;
+    this.soloRespawn = false;
+    this.log?.respawns?.push(w.tick);
+    respawn(w, INVULN_TICKS);
+    this.respawnFx();
+    this.fallPlayed = false;
+    this.set('playing');
+    this.acc = 0;
+    this.tickTime = now;
+    this.input.clear();
+  }
+
   /** The death juice: animation, sound, haptics, shake and flash. */
   private crashFx(): void {
     const w = this.world;
@@ -588,7 +631,9 @@ export class Game {
     const id = this.character.id;
     let newOverall = false;
     let newChar = false;
-    if (this.world.cfg.assist) {
+    if (this.runLives > 0) {
+      // Extra lives: no record (GDD §7).
+    } else if (this.world.cfg.assist) {
       if (score > d.assistBest) {
         d.assistBest = score;
         newOverall = score > 0;
@@ -626,6 +671,7 @@ export class Game {
       newOverall: this.result.newOverall,
       newChar: this.result.newChar,
       assist,
+      lives: this.runLives > 0,
       dazed: this.dazedPose(),
     });
   }
@@ -1364,7 +1410,10 @@ export class Game {
         this.particles.confettiBurst(l.viewW / 2, -l.topExtra + 40, this.reducedMotion);
       }
     }
-    if (!w.alive) this.crash();
+    if (!w.alive) {
+      if (this.livesLeft > 0) this.loseLife();
+      else this.crash();
+    }
   }
 
   frame(now: number): void {
@@ -1444,7 +1493,14 @@ export class Game {
           this.fallPlayed = true;
           this.sound.play('fall');
         }
-        if (this.stateMs >= CRASH_MS) this.kissOr(this.result.score >= this.kissAt ? pt.kiss.you(KISS_SCORE) : null, () => this.toGameOver());
+        if (this.soloRespawn) {
+          // A life left: 3, 2, 1 from the crash, then back (as in Vaquinha).
+          const left = RESPAWN_TICKS * TICK_MS - this.stateMs;
+          if (left <= 0) {
+            this.mpUi.showCountdown(null);
+            this.soloRespawnNow(now);
+          } else if (this.stateMs >= CRASH_MS / 2) this.mpUi.showCountdown(String(Math.ceil(left / 1000)));
+        } else if (this.stateMs >= CRASH_MS) this.kissOr(this.result.score >= this.kissAt ? pt.kiss.you(KISS_SCORE) : null, () => this.toGameOver());
         break;
       }
       case 'gameover':
@@ -1559,7 +1615,10 @@ export class Game {
       this.player.draw(cp, PLAYER_X, PLAYER_START_Y + bob, 0);
     } else {
       const y = this.state === 'playing' || this.state === 'paused' ? w.prevY + (w.y - w.prevY) * alpha : w.y;
-      this.player.draw(cp, PLAYER_X, y, w.vy);
+      // Solo extra lives: blinks while invulnerable after a respawn (reduced motion: faded).
+      const invuln = w.alive && w.tick < w.invulnUntil && (this.state === 'playing' || this.state === 'paused');
+      const fade = !invuln ? 1 : this.reducedMotion ? 0.5 : Math.floor(now / 100) % 2 === 0 ? 0.3 : 1;
+      this.player.draw(cp, PLAYER_X, y, w.vy, fade < 1 ? { alpha: fade } : {});
     }
     this.particles.draw(d);
 
@@ -1570,6 +1629,9 @@ export class Game {
     // The settings button at the top-left of a solo run (it pauses the run).
     const soloRun = this.state === 'ready' || this.state === 'playing' || this.state === 'paused';
     this.ui.showRunSettings(soloRun ? this.hudTop() : null);
+    // Solo extra lives: the lives left at the right, through the run's crash.
+    const soloLives = this.runLives > 0 && (soloRun || this.state === 'crashing');
+    if (!mpRun) this.mpUi.showPool(soloLives ? this.livesLeft : null, this.hudTop(), true);
     // Multiplayer: every racer's name (green alive, grey dead), your score under them.
     // While watching, the score is the watched player's.
     if (mpRun && this.race) {

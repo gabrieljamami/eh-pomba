@@ -635,10 +635,11 @@ export class MpUi {
 
   /**
    * Vaquinha: the shared pool at the right during a race, `y` lp from the play top: a heart and
-   * the lives left, with a warning under it at 1 and at 0 (null hides it).
+   * the lives left, with a warning under it at 1 and at 0 (null hides it). `solo`: a solo run's
+   * extra lives (no warnings; gold at 0).
    */
-  showPool(n: number | null, y = 0): void {
-    const key = n === null ? '' : `${n}|${y}`;
+  showPool(n: number | null, y = 0, solo = false): void {
+    const key = n === null ? '' : `${n}|${y}|${solo}`;
     if (key === this.poolKey) return;
     this.poolKey = key;
     const g = this.poolEl;
@@ -646,11 +647,11 @@ export class MpUi {
     if (n === null) return g.replaceChildren();
     const box = el('div', 'pool');
     box.setAttribute('role', 'status');
-    box.setAttribute('aria-label', `${pt.modes.vaquinha}: ${n} ${pt.vaquinha.lives}`);
+    box.setAttribute('aria-label', solo ? pt.a11y.lives(n) : `${pt.modes.vaquinha}: ${n} ${pt.vaquinha.lives}`);
     const row = el('div', 'row', box);
     row.appendChild(sized(iconCanvas('heart'), 2));
-    row.appendChild(this.label(String(n), 2, { gold: n <= 1 }));
-    if (n <= 1) {
+    row.appendChild(this.label(String(n), 2, { gold: n <= (solo ? 0 : 1) }));
+    if (n <= 1 && !solo) {
       const warn = this.label(n === 0 ? pt.vaquinha.empty : pt.vaquinha.lastLife, 1, { gold: true });
       warn.classList.add('warn');
       box.appendChild(warn);

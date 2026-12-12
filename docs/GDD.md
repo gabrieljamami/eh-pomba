@@ -51,7 +51,7 @@ Ready (character hovers) → first tap starts the run and hops
 → easy pairs (score 0–4) → ramp (score 5–79) → plateau (score 80+, endless)
 → hit a pillar, saw or the ground → crash (0.6 s) → Game Over panel → tap → Ready
 ```
-There is no timer, no lives and no end. A run ends only on a collision.
+There is no timer and no end. A run ends on a collision, unless the player picked extra lives for solo runs (0 to 5 on the character pick, 0 by default): then a crash uses one, and the player comes back where it crashed (§9, Character pick).
 
 ### What brings the player back
 - **Best score:** shown on Game Over with a "NOVO!" badge when beaten.
@@ -226,6 +226,7 @@ Scroll speed changes are eased over 0.5 s (no sudden jumps). Gap and spacing onl
 | Characters | **All 6 are free from the start.** Purely cosmetic: the same hitbox, physics and course. |
 | Unlockables / achievements / currency | **None.** |
 | Assist-mode scores | Saved separately as "assist best". Shown with a small turtle icon. Never overwrite the normal best. |
+| Extra-lives runs | A solo run with extra lives (1–5) sets **no record** (overall, character or assist best): Game Over shows "VIDAS EXTRAS: SEM RECORDE" under the bests (the creator's request for lives, 2026-12-12). |
 
 **Why this keeps it simple:** the only number that matters is the score. There's nothing to grind, buy or unlock, so a player's first run is the real game. Per-character bests add replay value through identity ("beat my score with Bia") without adding systems.
 
@@ -313,6 +314,7 @@ stateDiagram-v2
     Podium --> MpMenu: connection lost
     Ready --> Playing: first tap (hops)
     Playing --> Crashing: collision
+    Crashing --> Playing: extra life left (3-2-1, back where it crashed)
     Playing --> Paused: app hidden / blur
     Paused --> Playing: tap → 3-2-1
     Crashing --> GameOver: after 600 ms
@@ -341,6 +343,7 @@ All text uses the pack's bitmap font (`menu.text.textWhite` / `textBlack`, 8 × 
 | | Elsewhere | The same panel opens from a `Settings.png` button on the multiplayer menu (bottom-right), the lobby (right end of the bottom row, normal and team rooms), a solo run (1×, top-left on Ready, Playing and Paused) and a race (1×, next to the mic button). There it lies over the screen, which keeps its state: a solo run pauses first, and closing leaves it paused (tap ▶ to resume); a race goes on under it. A new screen closes it (e.g. the race starts). In a room it hides Assist mode, which only applies to solo runs. Keys pressed while it is open don't start or resume a run. |
 | **Character pick** (solo, from UM JOGADOR) | Heading | "ESCOLHA SEU PERSONAGEM" at 2× (two lines) at the top. |
 | | Character carousel | The selected character at 2× playing `idle`, standing on a small grass tile. ◀ `Previous` / `Next` ▶ buttons on each side. Swiping left/right also works. The name below it (e.g. "BIEL") and that character's best ("RECORDE 34"). Tapping the character = Play. Multiplayer players pick in the lobby instead. |
+| | Extra lives | "VIDAS" (1×) with ◀ ▶ (pack `Previous`/`Next`, 1×) around a heart and the number at 2×, under JOGAR: 0 to 5 extra lives for solo runs (0 by default, saved as `settings.lives`; ◀ greyed at 0, ▶ at 5). During the run the extra lives left show at the right of the HUD (heart + number, gold at 0). A crash with a life left plays the crash, then 3, 2, 1 from the crash (`RESPAWN_TICKS`, the Vaquinha wait), and the player comes back at the same point of the course, at rest in the next gap (`respawn`, `safeY`), blinking and invulnerable for `INVULN_TICKS` (2 s; the ground holds it up). The counter jumps when a life is used. The input log records the respawn ticks (`InputLog.respawns`), so replays still match. |
 | | Play button | A green **JOGAR** button under the name (→ Ready). |
 | | Back | `Back.png`, bottom-left → Title. |
 | **Ready** | Character | Hovering at (56, 168) with an idle bob. |
@@ -407,6 +410,8 @@ The whole game is in Brazilian Portuguese. All strings live in one module (`src/
 | `newOverallBest` | NOVO RECORDE! | Game Over, overall best beaten |
 | `newCharBest` | RECORDE DO PERSONAGEM! | Game Over, character best beaten |
 | `assistBest` | RECORDE ASSISTIDO | Game Over / Title in assist mode |
+| `lives` | VIDAS | Character pick, extra lives row |
+| `livesNoRecord` | VIDAS EXTRAS: SEM RECORDE | Game Over after a run with extra lives |
 | `gameOver` | FIM DE JOGO | Game Over panel header |
 | `score` | PONTOS | Game Over label above the run's score |
 | `settings` | CONFIGURAÇÕES | Settings panel header |
@@ -649,11 +654,11 @@ No `new` in `step()` or the render loop after boot. Vectors are preallocated scr
   "assistBest": 0,
   "selectedCharacter": "biel",
   "playerName": "ANA",
-  "settings": { "music": true, "sfx": true, "haptics": true, "reducedMotion": null, "assist": false, "hazardOutline": false, "muted": false, "volume": 10 },
+  "settings": { "music": true, "sfx": true, "haptics": true, "reducedMotion": null, "assist": false, "hazardOutline": false, "muted": false, "volume": 10, "lives": 0 },
   "stats": { "runs": 128, "hops": 9312, "zeroRunsInARow": 0 }
 }
 ```
-`reducedMotion: null` = follow the OS `prefers-reduced-motion` setting. Load → validate → migrate by `version` → fill defaults for missing keys.
+`reducedMotion: null` = follow the OS `prefers-reduced-motion` setting. `lives`: extra lives for solo runs, 0–5 (`MAX_SOLO_LIVES`). Load → validate → migrate by `version` → fill defaults for missing keys.
 
 ### 11.6 Resolution, scaling and FPS
 - **Logical playfield:** 216 × 384 lp. The view can extend to **viewW ∈ [216, 240]** and **viewH ∈ [384, 520]** to fill the phone's aspect ratio:
@@ -838,7 +843,7 @@ Decisions made on the creator's behalf. Change any of them in this document befo
 9. **All tuning numbers** in §4 and §6 are starting values, to be confirmed by playtesting.
 10. **Obstacles** are earth/brick/stone/gold pillars from `terrain.terrain`, plus saw-lip and sliding variants from v1.0. Fruits, collectibles, boxes, enemies and lives from the mock-up and pack are **excluded**.
 11. **The HUD is the score only.** No pause button: the game auto-pauses on app switch. The mock-up's hints, banner, hearts, fruit counter and menu icon are removed.
-12. **One life;** touching any pillar, saw or the ground ends the run. Touching the top of the screen does not kill (a soft clamp).
+12. **One life by default;** touching any pillar, saw or the ground ends the run. Solo runs can have 0 to 5 extra lives (the creator's request, 2026-12-12; such runs set no record). Touching the top of the screen does not kill (a soft clamp).
 13. **Session length "0 s to forever"** = endless with a difficulty plateau at score 80. No time limit.
 14. **Clouds and the sky gradient** were provided by the creator as one sky picture (2026-12-10, §10.2).
 15. **Audio** is original and synthesized in code, including the music "Céu Aberto" (the creator asked for it to be made).
