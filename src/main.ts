@@ -33,7 +33,7 @@ async function boot(): Promise<void> {
     ...BitmapFont.keys(assets),
     ...['play', 'previous', 'next', 'settings', 'volume', 'close', 'restart', 'back'].map((b) => `${r.buttons}.${b}`),
     ...r.characters.flatMap((c) => assets.characterKeys(c)),
-    // NPCs: only the standing pose, the one frame the easter egg draws them in (GDD §8.6).
+    // NPCs (none at the moment): only the standing pose, the one frame a scene draws them in.
     ...(r.npcs ?? []).map((n) => n.anims.idle.key),
   ];
   await assets.preload(keys, (done, total) => {

@@ -28,7 +28,6 @@ describe('static site build', () => {
     // Every custom character's and NPC's originals and the sky source are dropped...
     type Art = { custom?: boolean; normal: { path: string }; moves: { path: string }; crashing: { path: string } };
     const art = [...Object.values(index.images.mainCharacters), ...Object.values(index.images.npcs ?? {})] as Art[];
-    expect(art.some((c) => c.normal?.path.startsWith(roots[1]))).toBe(true);
     for (const c of art) {
       if (!c.custom) continue;
       for (const s of [c.normal, c.moves, c.crashing]) expect(dropped).toContain(s.path);
@@ -52,12 +51,12 @@ describe('netlify ignore rule', () => {
     const chars = 'assets/pixel-adventure/Main Characters/custom characters/';
     const npcs = 'assets/pixel-adventure/NPCs/';
     for (const f of ['src/fsm.ts', 'index.html', 'assets/assets.json', 'assets/sw.js', 'package.json', '.env.production',
-      'netlify.toml', 'vite.config.ts', `${chars}bia/game/Idle (64x64).png`, `${npcs}japinha/game/Idle (64x64).png`,
-      'assets/sounds/cayo-to-japinha.mp3', 'assets/pixel-adventure/Other/Dove (22x14).png']) {
+      'netlify.toml', 'vite.config.ts', `${chars}bia/game/Idle (64x64).png`, `${npcs}someone/game/Idle (64x64).png`,
+      'assets/pixel-adventure/Other/Dove (22x14).png']) {
       expect(needsDeploy(f, sky), f).toBe(true);
     }
     for (const f of ['server/src/roomCore.ts', 'wrangler.toml', 'docs/GDD.md', 'CLAUDE.md', 'tests/sim.test.ts',
-      'tools/make_dove.mjs', `${chars}bia/idle.png`, `${chars}biel/option 2/normal.png`, `${npcs}japinha/idle.png`, sky,
+      'tools/make_dove.mjs', `${chars}bia/idle.png`, `${chars}biel/option 2/normal.png`, `${npcs}someone/idle.png`, sky,
       'assets/pixel-adventure/logo/logo.jpeg']) {
       expect(needsDeploy(f, sky), f).toBe(false);
     }

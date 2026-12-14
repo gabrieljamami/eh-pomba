@@ -1,6 +1,6 @@
 // Builds the game sprite strips for every character in roles.characters (GDD §10.3) and every
-// NPC in roles.npcs (characters that only appear in scenes, e.g. Japinha in the easter egg,
-// GDD §8.6; their art is in "NPCs/<name>/"), the PWA icons and the sky background
+// NPC in roles.npcs (characters that only appear in scenes, none at the moment; their art
+// goes in "NPCs/<name>/"), the PWA icons and the sky background
 // (background.sky, from background.skySource, GDD §10.1).
 // Run with `npm run sprites` (needs the `sharp` dev dependency).
 //

@@ -18,7 +18,7 @@ import {
   BackgroundView, CourseView, fullscreenRect, Hud, L, loadCharacterArt, NamesBar, Particles, PlayerView, rgb, TEAM_COLOR,
   BODY_DY, DOVE_FLAP_MS, FEET_DY, texelPx, type CharacterArt, type ViewCtx,
 } from './render/views';
-import { KissView, KISS_PARTNER, KISS_RUNNER, KISS_SCORE, KISS_VOICE } from './render/kiss';
+import { CheerView, CHEER_SCORE } from './render/cheer';
 import { MAX_SOLO_LIVES, VOLUME_STEPS, type SaveStore } from './save';
 import type { InputLog } from './sim/replay';
 import { createAutopilot } from './sim/bot';
@@ -35,7 +35,7 @@ import { LOBBY_CHAR_FEET, MpUi, RESULTS_CHAR_FEET, type LobbyData, type ResultsD
 
 export type State =
   | 'title' | 'settings' | 'charSelect' | 'ready' | 'playing' | 'paused' | 'crashing' | 'gameover'
-  | 'mpMenu' | 'lobby' | 'mpCountdown' | 'mpRacing' | 'podium' | 'kissScene';
+  | 'mpMenu' | 'lobby' | 'mpCountdown' | 'mpRacing' | 'podium' | 'cheerScene';
 
 /** Multiplayer: send the own state every this many ticks (~15 Hz). */
 const STATE_EVERY_TICKS = 4;
@@ -54,8 +54,6 @@ const RESULTS_AFTER_WATCH_MS = 800;
 const JOIN_TOAST_MS = 2500;
 /** Where the lobby's messages (mic denied, no mic, no WhatsApp) show, lp from the play top. */
 const MIC_TOAST_Y = 150;
-/** The kiss scene: the confetti bursts at this height (lp from the play top), over the heart. */
-const KISS_CONFETTI_Y = GROUND_Y - 80;
 /** WhatsApp invite: how long the page waits to be left for WhatsApp before saying it wasn't found. */
 const WHATSAPP_WAIT_MS = 1500;
 
@@ -160,16 +158,12 @@ export class Game {
   /** Room player ids seen so far, to announce players joining mid-race. */
   private knownIds = new Set<string>();
 
-  // easter egg (GDD §8.6)
-  private kiss: KissView | null = null;
-  /** Where the kiss scene goes when it ends (the game over panel, or the race results). */
-  private kissNext: (() => void) | null = null;
-  /** The kiss scene stopped the music, so leaving it starts the music again. */
-  private kissStoppedMusic = false;
-  /** The kiss scene's message, one line each (who made it, pt.kiss). */
-  private kissMessage: readonly string[] = [];
-  /** KISS_SCORE; `?debug&kiss=N` plays it at N points (`?debug&kiss`: at 1) to try it out. */
-  private kissAt = KISS_SCORE;
+  // the 50+ message (GDD §8.6)
+  private cheer = new CheerView();
+  /** Where the 50+ message goes when it ends (the game over panel, or the race results). */
+  private cheerNext: (() => void) | null = null;
+  /** CHEER_SCORE; `?debug&cheer=N` plays it at N points (`?debug&cheer`: at 1) to try it out. */
+  private cheerAt = CHEER_SCORE;
 
   constructor(
     private stage: Stage,
@@ -193,15 +187,7 @@ export class Game {
     const g = assets.roles.pillarSkins.grass.bottomCap;
     this.titleGrass = [assets.tile(assets.roles.obstacleTileset, g[0][0], g[0][1]), assets.tile(assets.roles.obstacleTileset, 7, 0), assets.tile(assets.roles.obstacleTileset, g[1][0], g[1][1])];
     for (const def of assets.roles.characters) this.arts.set(def.id, loadCharacterArt(assets, def));
-    const runner = this.arts.get(KISS_RUNNER);
-    // The partner is an NPC (Japinha): not in the carousel, so not in `arts`.
-    const npc = assets.roles.npcs?.find((n) => n.id === KISS_PARTNER);
-    const partner = npc && loadCharacterArt(assets, npc);
-    if (runner && partner) {
-      this.kiss = new KissView(runner, partner, pt.kiss.balloon);
-      sound.loadClip('cayo', KISS_VOICE);
-    }
-    if (this.debug && params.has('kiss')) this.kissAt = Math.max(1, Number(params.get('kiss')) || 1);
+    if (this.debug && params.has('cheer')) this.cheerAt = Math.max(1, Number(params.get('cheer')) || 1);
 
     const chars = assets.roles.characters;
     this.charIndex = Math.max(0, chars.findIndex((c) => c.id === save.data.selectedCharacter));
@@ -321,71 +307,53 @@ export class Game {
     this.state = state;
     this.stateMs = 0;
     document.documentElement.dataset.state = state;
-    // Leaving the kiss scene (at its end, or any other way: the room closed) drops it and
-    // brings back the music it stopped.
-    if (state !== 'kissScene') {
-      this.kissNext = null;
-      this.kiss?.stop();
-      if (this.kissStoppedMusic) {
-        this.kissStoppedMusic = false;
-        this.sound.startMusic();
-      }
+    // Leaving the 50+ message (at its end, or any other way: the room closed) drops it.
+    if (state !== 'cheerScene') {
+      this.cheerNext = null;
+      this.cheer.stop();
     }
   }
 
   /**
-   * Easter egg (GDD §8.6): the kiss scene plays before `next` (the game over panel or the race
-   * results) when there is a `message`, that is, when someone made kissAt points.
+   * The 50+ message (GDD §8.6) plays before `next` (the game over panel or the race results)
+   * when there is a `message`, that is, when someone made cheerAt points.
    */
-  private kissOr(message: readonly string[] | null, next: () => void): void {
-    if (!this.kiss || !message) {
+  private cheerOr(message: readonly string[] | null, next: () => void): void {
+    if (!message) {
       next();
       return;
     }
-    this.set('kissScene');
-    this.kissNext = next;
-    this.kissMessage = message;
+    this.set('cheerScene');
+    this.cheerNext = next;
     this.mpUi.hideAll();
     this.particles.clear();
-    this.kiss.start();
-    // The music stops for the scene (Cayo's voice), and starts again when it ends.
-    if (this.sound.musicPlaying) {
-      this.sound.stopMusic(0.3);
-      this.kissStoppedMusic = true;
-    }
+    this.cheer.start(message);
     this.sound.play('milestone');
   }
 
-  /** The kiss scene, every frame: the kiss's sound and confetti, then on to `kissNext`. */
-  private frameKiss(dt: number): void {
-    const kiss = this.kiss!;
-    const ev = kiss.update(dt);
-    if (ev.includes('balloon')) this.sound.play('ui_tap');
-    if (ev.includes('voice')) this.sound.playClip('cayo');
-    if (ev.includes('kiss')) {
-      this.sound.play('kiss');
-      this.particles.confettiBurst(this.stage.layout.viewW / 2, KISS_CONFETTI_Y, this.reducedMotion);
-    }
-    if (kiss.active) return;
-    const next = this.kissNext;
-    this.kissNext = null;
+  /** The 50+ message, every frame: confetti once its last line lands, then on to `cheerNext`. */
+  private frameCheer(dt: number): void {
+    if (this.cheer.update(dt)) this.particles.confettiBurst(this.stage.layout.viewW / 2, this.cheer.burstY, this.reducedMotion);
+    if (this.cheer.active) return;
+    const next = this.cheerNext;
+    this.cheerNext = null;
     next?.();
   }
 
   /**
-   * A race's kiss message, the same for everyone in the room (racers and spectators): when any
-   * player made kissAt points (team rooms: any team's total), naming who; null when nobody did.
+   * A race's 50+ message, the same for everyone in the room (racers and spectators): when any
+   * player made cheerAt points (team rooms: any team's total), naming who; null when nobody did.
    */
-  private raceKissMessage(r: Results): readonly string[] | null {
-    const n = KISS_SCORE;
+  private raceCheerMessage(r: Results): readonly string[] | null {
+    const n = CHEER_SCORE;
     if (r.teams) {
-      const teams = (['red', 'blue'] as const).filter((t) => r.teams![t] >= this.kissAt);
+      const teams = (['red', 'blue'] as const).filter((t) => r.teams![t] >= this.cheerAt);
       if (!teams.length) return null;
-      return teams.length === 1 ? pt.kiss.team(pt.teams[teams[0]], n) : pt.kiss.all(n);
+      return teams.length === 1 ? pt.cheer.team(pt.teams[teams[0]], n) : pt.cheer.all(n);
     }
-    const who = r.ranking.filter((e) => e.score >= this.kissAt);
+    const who = r.ranking.filter((e) => e.score >= this.cheerAt);
     if (!who.length) return null;
-    return who.length === 1 ? pt.kiss.player(who[0].name, n) : pt.kiss.all(n);
+    return who.length === 1 ? pt.cheer.player(who[0].name, n) : pt.cheer.all(n);
   }
 
   // -------------------------------------------------------------------------
@@ -805,7 +773,7 @@ export class Game {
         this.knownIds = new Set(s.room?.players.map((p) => p.id) ?? []);
         // Mid-race the session delivers the race as a 'start' once its clock is synced (the
         // menu shows CONECTANDO... until then). A reconnect on the results screen stays there.
-        if (s.room?.phase !== 'racing' && this.state !== 'podium' && this.state !== 'kissScene') this.toLobby();
+        if (s.room?.phase !== 'racing' && this.state !== 'podium' && this.state !== 'cheerScene') this.toLobby();
         break;
       case 'room':
         if (this.state === 'lobby') this.mpUi.updateLobby(this.lobbyData());
@@ -1077,7 +1045,7 @@ export class Game {
     if (this.pendingResults) {
       this.resultsMs += dt;
       if ((w.alive || this.deadMs >= CRASH_MS) && (!watching || this.resultsMs >= RESULTS_AFTER_WATCH_MS)) {
-        this.kissOr(this.raceKissMessage(this.pendingResults), () => this.toPodium());
+        this.cheerOr(this.raceCheerMessage(this.pendingResults), () => this.toPodium());
       }
     }
   }
@@ -1500,7 +1468,7 @@ export class Game {
             this.mpUi.showCountdown(null);
             this.soloRespawnNow(now);
           } else if (this.stateMs >= CRASH_MS / 2) this.mpUi.showCountdown(String(Math.ceil(left / 1000)));
-        } else if (this.stateMs >= CRASH_MS) this.kissOr(this.result.score >= this.kissAt ? pt.kiss.you(KISS_SCORE) : null, () => this.toGameOver());
+        } else if (this.stateMs >= CRASH_MS) this.cheerOr(this.result.score >= this.cheerAt ? pt.cheer.you(CHEER_SCORE) : null, () => this.toGameOver());
         break;
       }
       case 'gameover':
@@ -1513,8 +1481,8 @@ export class Game {
         this.frameRace(now, dt);
         alpha = this.race ? this.race.alpha(now) : 1;
         break;
-      case 'kissScene':
-        this.frameKiss(dt);
+      case 'cheerScene':
+        this.frameCheer(dt);
         break;
     }
 
@@ -1545,8 +1513,8 @@ export class Game {
     d.begin();
     this.drawHd.begin();
     const cp = { draw: this.drawHd, scale: this.stage.layout.scale };
-    // The kiss scene stands still where the run ended (no pillars, no players).
-    const scroll = (inRun || this.state === 'kissScene' ? w.prevScroll + (w.scroll - w.prevScroll) * alpha : 0) + this.cosmeticScroll;
+    // The 50+ message stands still where the run ended (no pillars, no players).
+    const scroll = (inRun || this.state === 'cheerScene' ? w.prevScroll + (w.scroll - w.prevScroll) * alpha : 0) + this.cosmeticScroll;
     this.bg.draw(d, v, dt, scroll);
     if (inRun) this.course.draw(d, v, w, alpha, dt, frozen || this.state === 'gameover' || this.state === 'paused');
 
@@ -1602,10 +1570,9 @@ export class Game {
         : PLAYER_X;
       this.player.draw(cp, bx, y, w.vy, fade < 1 ? { alpha: fade } : {});
       if (w.alive) this.drawMarker(d, y);
-    } else if (this.state === 'kissScene') {
-      // The easter egg's scene: only its two characters, no player.
-      this.kiss?.draw(cp, v.viewW, this.reducedMotion);
-      this.kiss?.drawText(d, this.font, v.viewW, this.kissMessage, this.reducedMotion);
+    } else if (this.state === 'cheerScene') {
+      // The 50+ message alone, no player.
+      this.cheer.draw(d, this.font, v.viewW, this.reducedMotion);
     } else if (this.state === 'ready') {
       const bob = this.reducedMotion ? 0 : Math.round(Math.sin((now / 1000 / HOVER_PERIOD) * Math.PI * 2) * HOVER_AMP);
       if (this.appearMs < APPEAR_MS) {
